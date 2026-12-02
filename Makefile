@@ -1,4 +1,4 @@
-.PHONY: build-darwin build-linux build-linux-ib build-linux-nvidia build-linux-full test vet-linux-ib vet-linux-nvidia
+.PHONY: build-darwin build-linux build-linux-ib build-linux-nvidia build-linux-full build-linux-arm64 build-linux-ib-arm64 test test-linux-ib vet-linux-ib vet-linux-nvidia
 
 # Build native macOS binary (for local dev/testing on macOS)
 build-darwin:
@@ -12,6 +12,14 @@ build-linux:
 build-linux-ib:
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags infiniband -o bin/agent-linux-ib ./cmd/agent
 
+# Linux arm64 (Jetson, Pi, Grace): Ethernet only, static, no cgo. Added in the AI-Century fork.
+build-linux-arm64:
+	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o bin/agent-linux-arm64 ./cmd/agent
+
+# Linux arm64: Ethernet + InfiniBand sysfs collector, no cgo. Added in the AI-Century fork.
+build-linux-ib-arm64:
+	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags infiniband -o bin/agent-linux-ib-arm64 ./cmd/agent
+
 # Linux: Ethernet + NVLink/DCGM (requires CGO_ENABLED=1 and DCGM headers)
 build-linux-nvidia:
 	CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build -tags nvlink -o bin/agent-linux-nvidia ./cmd/agent
@@ -23,6 +31,10 @@ build-linux-full:
 # Run unit tests (darwin tags active; linux-tagged files are skipped)
 test:
 	go test ./...
+
+# Run unit tests including the infiniband-tagged ones (Linux only; fake sysfs, no HCA needed)
+test-linux-ib:
+	go test -tags infiniband ./...
 
 # Compile-check infiniband-tagged files without running (needs GOOS=linux)
 vet-linux-ib:
