@@ -51,3 +51,11 @@ ported yet; [rust/README.md](rust/README.md) lists what is and is not there.
 
 The behaviour both collectors share is in [docs/CONTRACT.md](docs/CONTRACT.md), the test plan in
 [docs/TESTING.md](docs/TESTING.md), and the shared scenarios in [conformance/](conformance/).
+
+## Benchmarks (AI-Century fork)
+
+- **CI regression check:** every pull request runs `bench/micro.sh`, which times the original agent,
+  the Go fork and Rust on the same fixtures and compares the PR against its base. The tables are on the
+  `bench` workflow run's Summary page. GitHub runner timings only catch slowdowns; they are not citable.
+- **Hardware runs (the citable numbers):** [bench/homelab](bench/homelab/README.md) runs every collector
+  on one host at each target rate against the same traffic, following the spec's benchmark protocol.

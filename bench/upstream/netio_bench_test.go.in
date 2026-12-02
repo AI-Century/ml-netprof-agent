@@ -1,0 +1,34 @@
+//go:build linux
+
+package netio
+
+// Copied into a checkout of the original agent (bench/upstream/run.sh) to
+// time its NIC read path, unchanged, on the same fixtures as the Go fork
+// (internal/netio/bench_test.go) and the Rust collector
+// (rust/benches/hot.rs). gopsutil reads $HOST_PROC/net/dev; transport
+// detection stats the host's real /sys, as the original does.
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func BenchmarkStats(b *testing.B) {
+	root := os.Getenv("NETPROF_BENCH_FIXTURES")
+	if root == "" {
+		b.Fatal("NETPROF_BENCH_FIXTURES is not set")
+	}
+	p := NewProvider()
+	for _, size := range []string{"small", "large"} {
+		b.Run(size, func(b *testing.B) {
+			b.Setenv("HOST_PROC", filepath.Join(root, size, "proc"))
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				if _, err := p.Stats(nil); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}

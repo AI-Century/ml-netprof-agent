@@ -194,42 +194,52 @@ path follows once the NIC path is at parity.
 
 ## B. Benchmarks (CI, relative only)
 
-Each runs on the recorded fixtures, in Go (`go test -bench -benchmem`) and in
-Rust (criterion plus an allocation counter), and is compared against the PR's
-base branch on the same runner.
+CI timings are a regression check only and are not citable: they come from
+shared GitHub runners. The paper's numbers come from the hardware runs below.
 
-| ID | What is timed | Reported |
-|---|---|---|
-| B01 | Read `/proc/net/dev` (open/read/close or pread) | ns/op, allocs/op |
-| B02 | Parse a 4-interface and a 1000-interface file | ns/op, allocs/op |
-| B03 | Transport detection for all interfaces | ns/op, allocs/op |
-| B04 | Ring push | ns/op, allocs/op |
-| B05 | One full sample tick (read + parse + transport + push) | ns/op, allocs/op |
-| B06 | JSONL encode of one sample | ns/op, allocs/op |
-| B07 | InfiniBand collect over a fake sysfs (Go) | ns/op, allocs/op |
-| B08 | Original gopsutil path, for reference | ns/op, allocs/op |
+Each runs on the fixtures in `bench/fixtures` (a 4-interface and a
+1000-interface `/proc/net/dev`, an empty `/sys`, and a fake InfiniBand tree),
+in Go (`go test -bench -benchmem`) and in Rust (criterion plus a counting
+allocator in `rust/benches/hot.rs`). Go and Rust use the same names, so the
+report lines them up.
 
-Merge gate: every test and conformance scenario passes; no benchmark is
-slower than its base by more than 10 % with p < 0.05 (benchstat for Go,
-criterion's confidence intervals for Rust); allocs/op never goes up. The
-table goes on the workflow run's Summary page. CI timings are relative: the
-same code on the same runner, base against head. Absolute numbers for the
-paper come from the hardware runs.
+| ID | Benchmark | What is timed | Reported |
+|---|---|---|---|
+| B01 | `Read/{small,large}` | Read `/proc/net/dev` into a buffer | ns/op, allocs/op |
+| B02 | `Parse/{small,large}` | Parse a 4-interface and a 1000-interface file | ns/op, allocs/op |
+| B03 | `Transport/{small,large}` | Transport detection for all interfaces | ns/op, allocs/op |
+| B04 | `RingPush` | Ring push | ns/op, allocs/op |
+| B05 | `Tick/{small,large}`, `Stats/{small,large}` | One full sample (read + parse + transport + push), and read + parse + transport alone | ns/op, allocs/op |
+| B06 | `Encode` | JSONL encode of one sample | ns/op, allocs/op |
+| B07 | `IBCollect` | InfiniBand collect over the fake sysfs (Go, `-tags infiniband`) | ns/op, allocs/op |
+| B08 | `Stats/{small,large}` on the original agent | gopsutil's read path at `bench/upstream/REF`, built in a worktree, for reference | ns/op, allocs/op |
+
+`bench/micro.sh` runs them all. In CI (`.github/workflows/bench.yml`) it runs
+the PR's head and its base on the same runner in 8 interleaved rounds each,
+and writes two tables to the run's Summary page: the same work in the original
+agent, the Go fork and Rust, and this PR against its base.
+
+Merge gate: every test and conformance scenario passes; no benchmark is slower
+than its base by more than 10 % with p < 0.05 (two-sided Mann-Whitney U over
+the rounds, the same test for Go and Rust); allocs/op never goes up.
 
 ## Hardware runs (homelab and H100)
 
 These follow the spec's benchmark protocol and are not run in CI.
+[`bench/homelab`](../bench/homelab/README.md) runs them: every collector (the
+original agent scraped at 15 s, 1 s and back to back, the Go fork, Rust and
+compute-sweep's tracer) at each rate, 5 repeats of 10 minutes.
 
-| ID | Metric | Pass bar (spec) | Hosts |
-|---|---|---|---|
-| H01 | Highest sustained rate (< 0.1 % missed deadlines) | Rust ≥ 1 kHz on NICs | RTX 2060, Arc A750, Jetson Orin, arm64 control, then H100 |
-| H02 | Sampling jitter p50/p99 | p99 < 10 % of the interval | same |
-| H03 | Burst fidelity vs iperf3 schedule (10/50/200 ms bursts every 0.5/5/30 s) | Within one sample interval | same |
-| H04 | Counter accuracy vs iperf3 bytes | Within 1 % | same |
-| H05 | Collector cost at 10/100/1000 Hz: CPU %, RSS, allocs/s | Rust < 2 % CPU at 1 kHz | same |
-| H06 | Cost to a fixed training run (step time) | < 0.5 % slower | RTX 2060, H100 |
-| H07 | Binary size, time to first sample | Reported | all |
-| H08 | Jetson nvethernet glitch seen live | Rejected by analysis (and by O9 once it lands) | Jetson Orin |
+| ID | Metric | Pass bar (spec) | Hosts | In bench/homelab |
+|---|---|---|---|---|
+| H01 | Highest sustained rate (< 0.1 % missed deadlines) | Rust ≥ 1 kHz on NICs | RTX 2060, Arc A750, Jetson Orin, arm64 control, then H100 | Yes |
+| H02 | Sampling jitter p50/p99 | p99 < 10 % of the interval | same | Yes |
+| H03 | Burst fidelity vs iperf3 schedule (10/50/200 ms bursts every 0.5/5/30 s) | Within one sample interval | same | Traffic and burst log only; analysis not yet |
+| H04 | Counter accuracy vs iperf3 bytes | Within 1 % | same | Yes, with UDP traffic |
+| H05 | Collector cost at 10/100/1000 Hz: CPU %, RSS, allocs/s | Rust < 2 % CPU at 1 kHz | same | Yes (allocs/s for Go builds only) |
+| H06 | Cost to a fixed training run (step time) | < 0.5 % slower | RTX 2060, H100 | Not yet |
+| H07 | Binary size, time to first sample | Reported | all | Yes |
+| H08 | Jetson nvethernet glitch seen live | Rejected by analysis (and by O9 once it lands) | Jetson Orin | No, checked by hand |
 
 Each hardware result records the exact build (Go version and flags, Rust
 profile and target), and only release builds are timed.
@@ -241,6 +251,7 @@ go test -race ./...                       # Go unit tests
 go test -tags infiniband ./...            # plus the InfiniBand collector
 (cd rust && cargo test)                   # Rust unit tests
 python3 conformance/run.py                # both binaries over every scenario
-go test -run '^$' -bench . -benchmem ./...
-(cd rust && cargo bench)
+bench/micro.sh --out bench-out          # all micro-benchmarks, three-way table in bench-out/report.md
+bench/micro.sh --base ../other-checkout --gate   # also time a base checkout and apply the merge gate
+bench/homelab/build.sh && bench/homelab/run.py plan --iface IFACE   # hardware runs, see bench/homelab
 ```
