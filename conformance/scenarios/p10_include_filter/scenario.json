@@ -1,0 +1,15 @@
+{
+ "description": "include_interfaces [eth, ib] with docker0, a veth and ens5 present.",
+ "tests": [
+  "P10"
+ ],
+ "rate_hz": 100,
+ "include": [
+  "eth",
+  "ib"
+ ],
+ "steps": [
+  "s0",
+  "s0"
+ ]
+}

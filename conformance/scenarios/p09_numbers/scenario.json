@@ -1,0 +1,13 @@
+{
+ "description": "Signs, hex, underscores, exponents and 2^64 are rejected; 2^64-1 and leading zeros are kept.",
+ "tests": [
+  "P09",
+  "P09b",
+  "J04"
+ ],
+ "rate_hz": 100,
+ "steps": [
+  "s0",
+  "s0"
+ ]
+}

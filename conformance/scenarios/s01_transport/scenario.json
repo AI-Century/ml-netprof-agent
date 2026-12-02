@@ -1,0 +1,14 @@
+{
+ "description": "IPoIB renamed to eth2 (device/infiniband present), a dangling device/infiniband link, and name prefixes.",
+ "tests": [
+  "S01",
+  "S02",
+  "S03",
+  "S04"
+ ],
+ "rate_hz": 100,
+ "steps": [
+  "s0",
+  "s0"
+ ]
+}

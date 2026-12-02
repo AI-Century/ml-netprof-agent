@@ -1,0 +1,7 @@
+Inter-|   Receive                                                |  Transmit
+ face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed
+we"ird\:       1       1    0    0    0     0          0         0        1       1    0    0    0     0       0          0
+ ctl:       2       2    0    0    0     0          0         0        2       2    0    0    0     0       0          0
+ badÿþ:       3       3    0    0    0     0          0         0        3       3    0    0    0     0       0          0
+ cafÃ©:       4       4    0    0    0     0          0         0        4       4    0    0    0     0       0          0
+halfâ‚:       5       5    0    0    0     0          0         0        5       5    0    0    0     0       0          0

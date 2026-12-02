@@ -1,0 +1,11 @@
+{
+ "description": "A line with only 12 fields; gopsutil indexes fields[12] and panics on it.",
+ "tests": [
+  "P08"
+ ],
+ "rate_hz": 100,
+ "steps": [
+  "s0",
+  "s0"
+ ]
+}

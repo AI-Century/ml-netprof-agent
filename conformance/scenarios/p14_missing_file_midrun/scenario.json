@@ -1,0 +1,15 @@
+{
+ "description": "net/dev is missing at the third step and back at the fourth.",
+ "tests": [
+  "P14",
+  "T06"
+ ],
+ "rate_hz": 100,
+ "steps": [
+  "s0",
+  "s1",
+  "s2",
+  "s3",
+  "s4"
+ ]
+}

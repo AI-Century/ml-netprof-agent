@@ -1,0 +1,11 @@
+{
+ "description": "Tabs, CRLF line endings, vertical tab and form feed between fields.",
+ "tests": [
+  "P05"
+ ],
+ "rate_hz": 100,
+ "steps": [
+  "s0",
+  "s0"
+ ]
+}

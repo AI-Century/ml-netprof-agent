@@ -1,0 +1,14 @@
+{
+ "description": "Names with a quote, a backslash, control bytes and invalid UTF-8; JSONL escapes them per byte and /metrics replaces invalid UTF-8 one byte at a time (the original agent panicked on these).",
+ "tests": [
+  "P18",
+  "P19",
+  "J05",
+  "M05"
+ ],
+ "rate_hz": 100,
+ "steps": [
+  "s0",
+  "s0"
+ ]
+}

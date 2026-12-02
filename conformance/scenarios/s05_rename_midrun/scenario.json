@@ -1,0 +1,14 @@
+{
+ "description": "eth0 is renamed ens5 between samples, keeping its counters.",
+ "tests": [
+  "S05",
+  "C10"
+ ],
+ "rate_hz": 100,
+ "steps": [
+  "s0",
+  "s1",
+  "s2",
+  "s3"
+ ]
+}

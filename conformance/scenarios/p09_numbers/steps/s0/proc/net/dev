@@ -1,0 +1,9 @@
+Inter-|   Receive                                                |  Transmit
+ face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed
+  bad0: -5 2 0 0 0 0 0 0 3 4 0 0 0 0 0 0
+  bad1: +5 2 0 0 0 0 0 0 3 4 0 0 0 0 0 0
+  bad2: 0x10 2 0 0 0 0 0 0 3 4 0 0 0 0 0 0
+  bad3: 1_000 2 0 0 0 0 0 0 3 4 0 0 0 0 0 0
+  bad4: 1e3 2 0 0 0 0 0 0 3 4 0 0 0 0 0 0
+  bad5: 18446744073709551616 2 0 0 0 0 0 0 3 4 0 0 0 0 0 0
+  big: 18446744073709551615 0000123 0 0 0 0 0 0 18446744073709551615 1 0 0 0 0 0 0

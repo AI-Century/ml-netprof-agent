@@ -1,0 +1,4 @@
+Inter-|   Receive                                                |  Transmit
+ face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed
+  ens5:     400       0    0    0    0     0          0         0        0       0    0    0    0     0       0          0
+   ib0:       4       0    0    0    0     0          0         0        0       0    0    0    0     0       0          0

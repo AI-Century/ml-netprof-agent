@@ -14,10 +14,10 @@ can check it.
    `/proc` and `/sys` tree per step, a `scenario.json`, and a golden JSONL and
    `/metrics` result. Both binaries run each scenario in replay mode and must
    produce the golden output byte for byte (JSONL) or series for series
-   (`/metrics`). Each scenario also carries a few hand-written expectations
-   (sample count, missed deadlines, one counter value) so the goldens are not
-   simply "whatever Go printed". This is the quality bar: **bit-for-bit
-   agreement on counters between Go, Rust and the golden file.**
+   (`/metrics`). The goldens are computed by `conformance/ref.py`, a small,
+   independent Python model of the contract, so they are not simply "whatever
+   Go printed": three implementations have to agree. This is the quality bar:
+   **bit-for-bit agreement on counters between Go, Rust and the reference.**
 2. **Unit tests** in each language for things a scenario cannot reach:
    allocation counts, concurrency, the real system clock, error paths inside a
    single function.
@@ -149,13 +149,14 @@ expected counts are computed by hand in `scenario.json`.
 | M02 | `ml_sampler_*` series | Present with the same values in both | conf | CI | now |
 | M03 | Scrape before the first sample | No NIC series | both | CI | now |
 | M04 | Every scenario | Parsed `ml_*` series equal between Go, Rust and golden | conf | CI | now |
+| M05 | Interface name with invalid UTF-8 (Linux allows it) | Label gets U+FFFD per bad byte; the original agent panicked on every scrape | conf, go | CI | now |
 
 ## K. Configuration
 
 | ID | Case | Expected | Where | Runs on | When |
 |---|---|---|---|---|---|
 | K01 | `rate_hz` 0, −1, 10001, `.nan` | Startup error, non-zero exit | conf | CI | now |
-| K02 | `buffer_seconds` 0 or negative | Startup error | conf | CI | now |
+| K02 | `buffer_seconds` 0 or negative; ring over 10 million samples | Startup error | conf | CI | now |
 | K03 | Missing config file | Startup error | conf | CI | now |
 | K04 | Empty file; only `sampler:` set | Defaults fill the rest | conf | CI | now |
 | K05 | Unknown keys | Ignored by both | conf | CI | now |

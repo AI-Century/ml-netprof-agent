@@ -1,0 +1,14 @@
+{
+ "description": "One interface at start, then seven (past the ring's +4 headroom), then two.",
+ "tests": [
+  "C09",
+  "C10"
+ ],
+ "rate_hz": 100,
+ "steps": [
+  "s0",
+  "s1",
+  "s2",
+  "s3"
+ ]
+}

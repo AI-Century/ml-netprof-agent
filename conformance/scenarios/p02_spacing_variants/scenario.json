@@ -1,0 +1,11 @@
+{
+ "description": "Old-kernel spacing, a counter wide enough to touch the colon, and names padded with spaces.",
+ "tests": [
+  "P02"
+ ],
+ "rate_hz": 100,
+ "steps": [
+  "s0",
+  "s0"
+ ]
+}

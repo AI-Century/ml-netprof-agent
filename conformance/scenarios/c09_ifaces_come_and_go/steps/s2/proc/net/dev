@@ -1,0 +1,9 @@
+Inter-|   Receive                                                |  Transmit
+ face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed
+  eth0:      20       0    0    0    0     0          0         0        0       0    0    0    0     0       0          0
+  eth1:      21       0    0    0    0     0          0         0        0       0    0    0    0     0       0          0
+  eth2:      22       0    0    0    0     0          0         0        0       0    0    0    0     0       0          0
+  eth3:      23       0    0    0    0     0          0         0        0       0    0    0    0     0       0          0
+  eth4:      24       0    0    0    0     0          0         0        0       0    0    0    0     0       0          0
+  eth5:      25       0    0    0    0     0          0         0        0       0    0    0    0     0       0          0
+  eth6:      26       0    0    0    0     0          0         0        0       0    0    0    0     0       0          0

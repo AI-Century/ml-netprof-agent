@@ -3,13 +3,17 @@
 
 package sampler
 
-import "github.com/prometheus/client_golang/prometheus"
+import (
+	"github.com/AI-Century/ml-netprof-agent/internal/netio"
+	"github.com/prometheus/client_golang/prometheus"
+)
 
 // MetricsCollector exports a Sampler's counts.
 type MetricsCollector struct {
 	s                                          *Sampler
 	samples, missed, readErrors, degraded      *prometheus.Desc
 	rate, capacity, lastSample, degradedGapSec *prometheus.Desc
+	malformed                                  *prometheus.Desc
 }
 
 // NewMetricsCollector returns a collector for s.
@@ -27,6 +31,7 @@ func NewMetricsCollector(s *Sampler) *MetricsCollector {
 		capacity:       d("ml_sampler_buffer_capacity_samples", "Number of samples the ring buffer holds."),
 		lastSample:     d("ml_sampler_last_sample_monotonic_seconds", "Monotonic timestamp of the newest stored sample (CLOCK_MONOTONIC on Linux)."),
 		degradedGapSec: d("ml_sampler_degraded_gap_threshold_seconds", "Gap length above which a gap counts as degraded."),
+		malformed:      d("ml_net_malformed_lines_total", "Lines of /proc/net/dev rejected as malformed; the interface on that line was left out of that sample."),
 	}
 }
 
@@ -35,7 +40,7 @@ func (c *MetricsCollector) Name() string { return "sampler" }
 
 // Describe implements prometheus.Collector.
 func (c *MetricsCollector) Describe(ch chan<- *prometheus.Desc) {
-	for _, d := range []*prometheus.Desc{c.samples, c.missed, c.readErrors, c.degraded, c.rate, c.capacity, c.lastSample, c.degradedGapSec} {
+	for _, d := range []*prometheus.Desc{c.samples, c.missed, c.readErrors, c.degraded, c.rate, c.capacity, c.lastSample, c.degradedGapSec, c.malformed} {
 		ch <- d
 	}
 }
@@ -56,6 +61,9 @@ func (c *MetricsCollector) Collect(ch chan<- prometheus.Metric) {
 	gauge(c.rate, c.s.rateHz)
 	gauge(c.capacity, float64(c.s.ring.Cap()))
 	gauge(c.degradedGapSec, float64(c.s.degradedGap)/1e9)
+	if m, ok := c.s.src.(netio.MalformedCounter); ok {
+		counter(c.malformed, m.Malformed())
+	}
 	if st.LastSampleT != 0 {
 		gauge(c.lastSample, float64(st.LastSampleT)/1e9)
 	}
