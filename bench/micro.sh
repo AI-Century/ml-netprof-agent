@@ -80,10 +80,27 @@ for i in $(seq "$count"); do
   echo "rust round $i/$count done" >&2
 done
 
+# A language whose code and fixtures are byte-identical to the base can't have
+# regressed: its rows are still shown (the spread is runner noise) but not gated.
+src_digest() { # dir lang
+  local spec
+  if [ "$2" = rust ]; then spec=(rust/src rust/benches rust/Cargo.toml rust/Cargo.lock bench/fixtures)
+  else spec=('*.go' go.mod go.sum bench/fixtures ':!rust'); fi
+  (cd "$1" && git ls-files -co --exclude-standard -- "${spec[@]}" | LC_ALL=C sort -u \
+    | while IFS= read -r f; do [ -f "$f" ] && printf '%s\n' "$f"; done \
+    | xargs -r -d '\n' sha256sum | sha256sum | cut -c1-64)
+}
+same=""
+if [ -n "$base" ]; then
+  for lang in go rust; do
+    [ "$(src_digest "$repo" $lang)" = "$(src_digest "$base" $lang)" ] && same="$same --${lang}-unchanged"
+  done
+fi
+
 cpu="$(grep -m1 'model name' /proc/cpuinfo 2>/dev/null | cut -d: -f2 | sed 's/^ //' || true)"
 ctx="Host: $(uname -m), ${cpu:-unknown CPU}, $(nproc) CPUs; $(go version | cut -d' ' -f3); $(rustc --version | cut -d' ' -f1-2); $count rounds (Go $benchtime per benchmark, Rust criterion 1 s), base and PR interleaved."
 python3 "$repo/scripts/ci/bench_report.py" --go "$out/go-head.txt" \
   $( [ -s "$out/go-base.txt" ] && echo --go-base "$out/go-base.txt" ) \
   --upstream "$out/upstream.txt" --rust-rounds "$out/crit/head" --rust-allocs "$out/rust-head-allocs.json" \
   $( [ -d "$out/crit/base" ] && echo --rust-base-rounds "$out/crit/base" --rust-base-allocs "$out/rust-base-allocs.json" ) \
-  --context "$ctx" $gate | tee "$out/report.md"
+  --context "$ctx" $same $gate | tee "$out/report.md"

@@ -222,6 +222,10 @@ agent, the Go fork and Rust, and this PR against its base.
 Merge gate: every test and conformance scenario passes; no benchmark is slower
 than its base by more than 10 % with p < 0.05 (two-sided Mann-Whitney U over
 the rounds, the same test for Go and Rust); allocs/op never goes up.
+A language whose code and benchmark fixtures are byte-identical to the base
+is shown but not gated: with nothing changed, any difference is runner noise
+(a local run on a busy machine showed Rust `Read/large` 26 % "slower" on
+identical Rust code).
 
 ## Hardware runs (homelab and H100)
 

@@ -162,7 +162,11 @@ def three_builds(go, up, rust, rallocs):
     return rows
 
 
-def gate(lang, head, base, head_allocs=None, base_allocs=None):
+SAME = ("{} code and the fixtures are identical to the base, so these rows are not gated: "
+        "any difference between the columns is runner noise.")
+
+
+def gate(lang, head, base, head_allocs=None, base_allocs=None, unchanged=False):
     rows = [f"| {lang} benchmark | Base | This PR | Change | p | Allocs base → PR | Verdict |", "|---|---|---|---|---|---|---|"]
     bad = []
     for n in sorted(set(head) & set(base), key=key):
@@ -176,12 +180,14 @@ def gate(lang, head, base, head_allocs=None, base_allocs=None):
             ha = statistics.median(h["allocs"]) if h["allocs"] else 0
             ba = statistics.median(b["allocs"]) if b["allocs"] else 0
         verdict = "ok"
-        if ch > SLOWER and p < ALPHA:
+        if unchanged:
+            verdict = "same code"
+        elif ch > SLOWER and p < ALPHA:
             verdict = "**slower**"
             bad.append(f"{lang} {n} is {ch:+.0%} (p={p:.3f})")
         elif ch < -0.02 and p < ALPHA:
             verdict = "faster"
-        if ha is not None and ba is not None and ha > ba:
+        if not unchanged and ha is not None and ba is not None and ha > ba:
             verdict = "**more allocs**"
             bad.append(f"{lang} {n} allocates {fmt_allocs(ha)} per op, base {fmt_allocs(ba)}")
         rows.append(f"| {n} | {fmt_ns(bm)} | {fmt_ns(hm)} | {ch:+.1%} | {p:.3f} | {fmt_allocs(ba)} → {fmt_allocs(ha)} | {verdict} |")
@@ -201,6 +207,10 @@ def main():
     ap.add_argument("--rust-allocs")
     ap.add_argument("--rust-base-allocs")
     ap.add_argument("--context", default="")
+    ap.add_argument("--go-unchanged", action="store_true",
+                    help="Go code and fixtures are identical to the base: show, don't gate")
+    ap.add_argument("--rust-unchanged", action="store_true",
+                    help="Rust code and fixtures are identical to the base: show, don't gate")
     ap.add_argument("--gate", action="store_true", help="exit 1 when the PR-vs-base check fails")
     ap.add_argument("--title", default="Benchmarks")
     a = ap.parse_args()
@@ -219,15 +229,19 @@ def main():
     gb = parse_go(a.go_base)
     lines += ["", "### This PR against its base (merge gate)", ""]
     if gb:
-        rows, b = gate("Go", go, gb)
+        rows, b = gate("Go", go, gb, unchanged=a.go_unchanged)
         lines += rows + [""]
+        if a.go_unchanged:
+            lines += [SAME.format("Go"), ""]
         bad += b
     else:
         lines += ["Go: the base branch has no benchmarks, so there is nothing to compare yet.", ""]
     rb = parse_rounds(a.rust_base_rounds)
     if rb:
-        rows, b = gate("Rust", rust, rb, rallocs, load_json(a.rust_base_allocs))
+        rows, b = gate("Rust", rust, rb, rallocs, load_json(a.rust_base_allocs), a.rust_unchanged)
         lines += rows + [""]
+        if a.rust_unchanged:
+            lines += [SAME.format("Rust"), ""]
         bad += b
     else:
         lines += ["Rust: the base branch has no benchmarks, so there is nothing to compare yet.", ""]
