@@ -8,13 +8,18 @@ import (
 
 	"github.com/NVIDIA/go-dcgm/pkg/dcgm"
 	"github.com/prometheus/client_golang/prometheus"
+	dto "github.com/prometheus/client_model/go"
 )
 
 // fieldInfo maps a DCGM field ID to a human-readable link index and direction.
 type fieldInfo struct {
 	linkIdx   int
 	direction string
+	dir       int // 0 tx, 1 rx: the index into nvlinkLabels
 }
+
+// nvlinkLabels are one GPU's label pairs by link and direction (O7).
+type nvlinkLabels [nvlinkMaxLinks][2][]*dto.LabelPair
 
 // nvlinkMaxLinks is the most NVLink links a GPU has (H100 SXM: 18; A100: 12).
 const nvlinkMaxLinks = 18
@@ -76,7 +81,7 @@ func init() {
 	}
 	for i, f := range rxFields {
 		nvlinkAllFields = append(nvlinkAllFields, f)
-		nvlinkFieldMeta[f] = fieldInfo{linkIdx: i, direction: "rx"}
+		nvlinkFieldMeta[f] = fieldInfo{linkIdx: i, direction: "rx", dir: 1}
 	}
 }
 
@@ -105,6 +110,10 @@ type NVLinkCollector struct {
 	links  []uint32
 	listed uint64
 	bwDesc *prometheus.Desc
+	// labels holds each known GPU's label pairs, built once at start (O7)
+	// and only read afterwards. A GPU not in it gets its labels built on
+	// the scrape.
+	labels map[uint]*nvlinkLabels
 }
 
 func newNVLinkDesc() *prometheus.Desc {
@@ -165,7 +174,20 @@ func NewNVLinkCollector(hostengine string, watchInterval time.Duration) *NVLinkC
 // status is DCGM's link status (nil if it gave none).
 func newNVLinkCollector(src dcgmSource, entities []dcgm.GroupEntityPair, status []dcgm.NvLinkStatus) *NVLinkCollector {
 	links, listed := linkMasks(status)
-	return &NVLinkCollector{src: src, entities: entities, links: links, listed: listed, bwDesc: newNVLinkDesc()}
+	c := &NVLinkCollector{src: src, entities: entities, links: links, listed: listed, bwDesc: newNVLinkDesc(),
+		labels: make(map[uint]*nvlinkLabels, len(entities))}
+	for _, e := range entities {
+		l := &nvlinkLabels{}
+		for i := 0; i < nvlinkMaxLinks; i++ {
+			if !c.hasLink(e.EntityId, i) {
+				continue // never emitted, so no labels needed
+			}
+			l[i][0] = labelPairs(c.bwDesc, idLabel(e.EntityId), idLabels[i], "tx")
+			l[i][1] = labelPairs(c.bwDesc, idLabel(e.EntityId), idLabels[i], "rx")
+		}
+		c.labels[e.EntityId] = l
+	}
+	return c
 }
 
 // linkMasks turns DCGM's link status into one bit mask per GPU ID, and a mask
@@ -228,9 +250,13 @@ func (c *NVLinkCollector) Collect(ch chan<- prometheus.Metric) {
 		if !ok {
 			continue
 		}
-		ch <- prometheus.MustNewConstMetric(
-			c.bwDesc, prometheus.GaugeValue, n,
-			idLabel(v.EntityID), idLabels[meta.linkIdx], meta.direction,
-		)
+		var lp []*dto.LabelPair
+		if l := c.labels[v.EntityID]; l != nil {
+			lp = l[meta.linkIdx][meta.dir]
+		}
+		if lp == nil {
+			lp = labelPairs(c.bwDesc, idLabel(v.EntityID), idLabels[meta.linkIdx], meta.direction)
+		}
+		ch <- gauge(c.bwDesc, lp, n)
 	}
 }

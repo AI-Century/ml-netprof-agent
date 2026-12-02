@@ -159,6 +159,9 @@ per line, keys in exactly this order, no spaces:
   scrape. [M05]
 - Go and Rust must expose the same `ml_*` series with the same labels and
   values; formatting may differ. [M04]
+- A collector may build a series' label pairs once and reuse them while the
+  series exists, as long as each scrape's output is the same as building them
+  fresh. [M06–M08, I11]
 - InfiniBand (Go, build tag `infiniband`): ports are
   `<sysfs>/<hca>/ports/<port>` where `<hca>` may be a symlink, as it is on
   real hosts. Each port reports the 9 counter files it has (`port_rcv_data`,

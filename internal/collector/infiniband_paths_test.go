@@ -351,3 +351,20 @@ func TestIBReadParseZeroAlloc(t *testing.T) {
 		t.Fatalf("read+parse of 9 counters: %v allocs, want 0", allocs)
 	}
 }
+
+// I11 (O7): labels are built once per port. A device name that is not valid
+// UTF-8 gets U+FFFD per bad byte, as interface names do (M05), instead of
+// failing the scrape.
+func TestI11LabelsBuiltOncePerPort(t *testing.T) {
+	root := t.TempDir()
+	writePort(t, root, "mlx5_\xff", "1", map[string]string{"port_rcv_packets": "1\n"})
+	c := NewInfinibandCollector(root)
+	l := scrape(t, c)
+	if !hasLine(l, "ml_ib_port_packets_total{device=mlx5_�,direction=rx,port=1} 1") {
+		t.Fatalf("got %q", l)
+	}
+	writePort(t, root, "mlx5_\xff", "1", map[string]string{"port_rcv_packets": "2\n"})
+	if l := scrape(t, c); !hasLine(l, "ml_ib_port_packets_total{device=mlx5_�,direction=rx,port=1} 2") {
+		t.Fatalf("second scrape got %q", l)
+	}
+}

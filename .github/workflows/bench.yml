@@ -45,11 +45,11 @@ jobs:
           if [ -f .bench-base/rust/Cargo.toml ]; then
             cargo build --locked --release --manifest-path .bench-base/rust/Cargo.toml
           fi
-      - name: overhead at 100 Hz (CPU % and RSS, PR vs base)
+      - name: overhead at 100 Hz with /metrics every 1 s (CPU % and RSS, PR vs base)
         run: |
           base_rust=""
           [ -x .bench-base/rust/target/release/netprof ] && base_rust="--base-bin rust=.bench-base/rust/target/release/netprof"
-          python3 bench/overhead.py --rate 100 --window 20 --rounds 5 --out bench-out/overhead \
+          python3 bench/overhead.py --rate 100 --scrape-every 1 --window 20 --rounds 5 --out bench-out/overhead \
             --bin go=bin/agent --bin rust=rust/target/release/netprof \
             --base-bin go=.bench-base/bin/agent $base_rust
       - name: keep the raw results

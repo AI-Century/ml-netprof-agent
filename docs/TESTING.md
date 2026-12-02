@@ -155,6 +155,9 @@ expected counts are computed by hand in `scenario.json`.
 | M03 | Scrape before the first sample | No NIC series | both | CI | now |
 | M04 | Every scenario | Parsed `ml_*` series equal between Go, Rust and golden | conf | CI | now |
 | M05 | Interface name with invalid UTF-8 (Linux allows it) | Label gets U+FFFD per bad byte; the original agent panicked on every scrape | conf, go | CI | now |
+| M06 | Interface seen again, its transport changes, a new one appears, one goes away and comes back | Each scrape prints exactly what the original printed for the same counters; labels are built once per interface and rebuilt on a transport change | go (`TestM06…`) | CI | O7 |
+| M07 | Overlapping scrapes | Every scrape complete, no data race (`-race`) | go (`TestM07…`) | CI | O7 |
+| M08 | Allocations per NIC series in `Collect` | At most 1.5 (the original built a new metric with ~13 allocations per series) | go (`TestM08…`) | CI | O7 |
 
 ## K. Configuration
 
@@ -220,6 +223,7 @@ path follows once the NIC path is at parity.
 | I07 | Port added mid-run (hotplug) | Found on the first scrape at or after `RescanInterval` (30 s) | go (`TestI07…`, injected clock) | CI | O4 |
 | I09 | `/sys/class/infiniband/<hca>` is a symlink into `/sys/devices`, as on real hosts | Device reported (the original skipped symlinked entries and reported nothing) | go (`TestI09…`) | CI | O4 |
 | I10 | Counter rewritten in place between scrapes, longer then shorter | Each scrape reads the current value through the kept-open file | go (`TestIBRereadsKeptOpenFiles`) | CI | O4 |
+| I11 | HCA name that is not valid UTF-8 | Label gets U+FFFD per bad byte (the original panicked on the scrape); labels are built once per port | go (`TestI11…`) | CI | O7 |
 | I08 | Real ConnectX on the H100 pair | Bytes match `perfquery` | go, rust | H100 | later |
 
 ## B. Benchmarks (CI, relative only)
@@ -243,6 +247,7 @@ report lines them up.
 | B06 | `Encode` | JSONL encode of one sample | ns/op, allocs/op |
 | B07 | `IBCollect` | InfiniBand collect over the fake sysfs (Go, `-tags infiniband`) | ns/op, allocs/op |
 | B09 | `NVLinkCollect`, `NVLinkCollectH100`, `PCIeCollect` | One scrape of 8 GPUs from a fake DCGM source: A100s (12 links; links 12–17 come back "not supported"), H100s (18 links), and both PCIe fields, so the agent's own cost (Go, `-tags nvlink`, cgo) | ns/op, allocs/op |
+| B10 | `Scrape/{small,large}` | One `/metrics` NIC scrape of 4 and 1000 interfaces from a fixed provider: the registry's `Gather`, which runs `Collect` and writes and checks every series (Go) | ns/op, allocs/op |
 | B08 | `Stats/{small,large}` on the original agent | gopsutil's read path at `bench/upstream/REF`, built in a worktree, for reference | ns/op, allocs/op |
 
 `bench/micro.sh` runs them all. In CI (`.github/workflows/bench.yml`) it runs
@@ -259,7 +264,7 @@ is shown but not gated: with nothing changed, any difference is runner noise
 identical Rust code).
 
 Overhead at a fixed rate: `bench/overhead.py` runs the PR's and the base's
-Go and Rust binaries at 100 Hz (JSONL on, HTTP off) for a 20 s window after
+Go and Rust binaries at 100 Hz (JSONL on, `/metrics` fetched every 1 s) for a 20 s window after
 3 s of start-up, 5 rounds interleaved, and reports each one's CPU % (on-CPU
 time of all threads over the window) and RSS. It also counts the samples
 written, so a drop in CPU from missed samples can't pass as an improvement.
