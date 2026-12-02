@@ -121,13 +121,26 @@ that carries nothing else: with TCP the counter also counts headers and ACKs,
 so the case JSON gives only the raw ratio. Use a dedicated link or VLAN for
 the traffic if you want the 1 % bar checked.
 
+## Step-time cost
+
+`steptime.py` measures the spec's step-time bar (a collector costs under
+0.5 % of the workload's step time). It runs the workload with no collector and
+with each collector at `--rate`, in a shuffled order per repeat, and compares
+median step times:
+
+```
+bench/homelab/steptime.py --rate 100 --repeats 5 \
+  --workload-cmd "python3 path/to/train_step_timer.py --steps 300"
+```
+
+The workload prints one step time in seconds per line. Without
+`--workload-cmd` it uses a synthetic hashing step, which only checks the
+harness; the citable number needs the real training step.
+
 ## Not measured yet
 
 - **Burst fidelity** (a burst seen within one interval). traffic.py logs when
   each burst ran, so it can be added to the analysis later.
-- **Cost to workload step time** (under 0.5 %). This needs the workload run
-  once with and once without a collector, reading its step times; run.py
-  doesn't do that yet.
 - GPU sources. The fork's and the Rust collector's NVML paths are not part of
   this benchmark; the tracer runs with `--monitor none`.
 

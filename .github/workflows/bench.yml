@@ -1,6 +1,7 @@
-# Added in the AI-Century fork: microbenchmarks B01-B07 for the Go fork, the
+# Added in the AI-Century fork: microbenchmarks B01-B09 for the Go fork, the
 # Rust collector and the original agent on the shared fixtures, with this
-# PR compared against its base on the same runner. The tables go on the
+# PR compared against its base on the same runner, and each collector's CPU %
+# and RSS at a fixed 100 Hz, PR against base. The tables go on the
 # run's Summary page. Runner timings are a regression check only and are
 # not citable; the paper's numbers come from the homelab benchmark (P4,
 # bench/homelab/README.md).
@@ -36,6 +37,21 @@ jobs:
         run: git worktree add --detach .bench-base "${{ github.event.pull_request.base.sha }}"
       - name: benchmarks (base and PR interleaved, plus the original agent)
         run: bench/micro.sh --out bench-out --count 8 --benchtime 300ms --base .bench-base --gate
+      - name: build the agents (PR and base) for the overhead check
+        run: |
+          CGO_ENABLED=0 go build -o bin/agent ./cmd/agent
+          cargo build --locked --release --manifest-path rust/Cargo.toml
+          (cd .bench-base && CGO_ENABLED=0 go build -o bin/agent ./cmd/agent)
+          if [ -f .bench-base/rust/Cargo.toml ]; then
+            cargo build --locked --release --manifest-path .bench-base/rust/Cargo.toml
+          fi
+      - name: overhead at 100 Hz (CPU % and RSS, PR vs base)
+        run: |
+          base_rust=""
+          [ -x .bench-base/rust/target/release/netprof ] && base_rust="--base-bin rust=.bench-base/rust/target/release/netprof"
+          python3 bench/overhead.py --rate 100 --window 20 --rounds 5 --out bench-out/overhead \
+            --bin go=bin/agent --bin rust=rust/target/release/netprof \
+            --base-bin go=.bench-base/bin/agent $base_rust
       - name: keep the raw results
         if: always()
         uses: actions/upload-artifact@v7
