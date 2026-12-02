@@ -98,7 +98,7 @@ func TestD01NVLinkLatestValues(t *testing.T) {
 		intVal(1, dcgm.DCGM_FI_DEV_NVLINK_TX_BANDWIDTH_L11, 300),
 		intVal(70, dcgm.DCGM_FI_DEV_NVLINK_RX_BANDWIDTH_L5, 7),
 	}}
-	c := newNVLinkCollector(f, gpus(0, 1, 70))
+	c := newNVLinkCollector(f, gpus(0, 1, 70), nil)
 	eq(t, gather(t, c),
 		"ml_nvlink_bandwidth_kbps{direction=rx,gpu_index=0,link_index=0} 200",
 		"ml_nvlink_bandwidth_kbps{direction=rx,gpu_index=70,link_index=5} 7",
@@ -124,7 +124,7 @@ func TestD02SkipsFailedAndBlankValues(t *testing.T) {
 		intVal(0, dcgm.DCGM_FI_DEV_NVLINK_TX_BANDWIDTH_L5, dcgm.DCGM_FT_INT64_NOT_PERMISSIONED),
 		intVal(0, dcgm.DCGM_FI_DEV_NVLINK_TX_BANDWIDTH_L6, 0),
 	}}
-	eq(t, gather(t, newNVLinkCollector(f, gpus(0))),
+	eq(t, gather(t, newNVLinkCollector(f, gpus(0), nil)),
 		"ml_nvlink_bandwidth_kbps{direction=tx,gpu_index=0,link_index=6} 0")
 }
 
@@ -138,7 +138,7 @@ func TestD03IgnoresUnknownFields(t *testing.T) {
 		intVal(0, dcgm.DCGM_FI_PROF_PCIE_TX_BYTES, 9),
 		intVal(0, dcgm.DCGM_FI_DEV_NVLINK_RX_BANDWIDTH_L1, 4),
 	}}
-	eq(t, gather(t, newNVLinkCollector(f, gpus(0))),
+	eq(t, gather(t, newNVLinkCollector(f, gpus(0), nil)),
 		"ml_nvlink_bandwidth_kbps{direction=rx,gpu_index=0,link_index=1} 4")
 }
 
@@ -146,7 +146,7 @@ func TestD03IgnoresUnknownFields(t *testing.T) {
 func TestD04SourceErrorEmitsNothing(t *testing.T) {
 	f := &fakeDCGM{values: []dcgm.FieldValue_v2{intVal(0, dcgm.DCGM_FI_DEV_NVLINK_TX_BANDWIDTH_L0, 1)},
 		err: errors.New("DCGM_ST_CONNECTION_NOT_VALID")}
-	eq(t, gather(t, newNVLinkCollector(f, gpus(0))))
+	eq(t, gather(t, newNVLinkCollector(f, gpus(0), nil)))
 }
 
 // D05: a collector for a host without NVLink, or with no GPUs, emits nothing
@@ -154,7 +154,7 @@ func TestD04SourceErrorEmitsNothing(t *testing.T) {
 func TestD05NoNVLinkOrNoGPUs(t *testing.T) {
 	eq(t, gather(t, &NVLinkCollector{bwDesc: newNVLinkDesc()}))
 	f := &fakeDCGM{}
-	eq(t, gather(t, newNVLinkCollector(f, nil)))
+	eq(t, gather(t, newNVLinkCollector(f, nil, nil)))
 	if f.calls != 0 {
 		t.Fatalf("DCGM called %d times with no GPUs", f.calls)
 	}
@@ -199,5 +199,102 @@ func TestD08ValueReadDoesNotAllocate(t *testing.T) {
 		}
 	}); a != 0 {
 		t.Fatalf("%v allocs", a)
+	}
+}
+
+func linkStatus(gpu uint, states map[uint]dcgm.Link_State) []dcgm.NvLinkStatus {
+	var st []dcgm.NvLinkStatus
+	for i := uint(0); i < nvlinkMaxLinks; i++ {
+		s, ok := states[i]
+		if !ok {
+			s = dcgm.LS_NOT_SUPPORTED
+		}
+		st = append(st, dcgm.NvLinkStatus{ParentId: gpu, ParentType: dcgm.FE_GPU, State: s, Index: i})
+	}
+	return st
+}
+
+// D11 (O6): all 18 links are watched, so an H100's links 12-17 are reported.
+func TestD11AllEighteenLinks(t *testing.T) {
+	if len(nvlinkAllFields) != 2*nvlinkMaxLinks {
+		t.Fatalf("%d fields watched, want %d", len(nvlinkAllFields), 2*nvlinkMaxLinks)
+	}
+	if m := nvlinkFieldMeta[dcgm.DCGM_FI_DEV_NVLINK_TX_BANDWIDTH_L17]; m.linkIdx != 17 || m.direction != "tx" {
+		t.Fatalf("TX L17 meta %+v", m)
+	}
+	if m := nvlinkFieldMeta[dcgm.DCGM_FI_DEV_NVLINK_RX_BANDWIDTH_L17]; m.linkIdx != 17 || m.direction != "rx" {
+		t.Fatalf("RX L17 meta %+v", m)
+	}
+	up := map[uint]dcgm.Link_State{}
+	for i := uint(0); i < nvlinkMaxLinks; i++ {
+		up[i] = dcgm.LS_UP
+	}
+	f := &fakeDCGM{values: []dcgm.FieldValue_v2{
+		intVal(0, dcgm.DCGM_FI_DEV_NVLINK_TX_BANDWIDTH_L12, 12),
+		intVal(0, dcgm.DCGM_FI_DEV_NVLINK_RX_BANDWIDTH_L17, 17),
+	}}
+	eq(t, gather(t, newNVLinkCollector(f, gpus(0), linkStatus(0, up))),
+		`ml_nvlink_bandwidth_kbps{direction=rx,gpu_index=0,link_index=17} 17`,
+		`ml_nvlink_bandwidth_kbps{direction=tx,gpu_index=0,link_index=12} 12`,
+	)
+}
+
+// D12 (O6): a link DCGM says the GPU doesn't have is never reported, even
+// when DCGM returns a plain 0 for it. Down and disabled links still count.
+func TestD12OnlyLinksTheGPUHas(t *testing.T) {
+	st := linkStatus(0, map[uint]dcgm.Link_State{0: dcgm.LS_UP, 1: dcgm.LS_DOWN, 2: dcgm.LS_DISABLED})
+	f := &fakeDCGM{values: []dcgm.FieldValue_v2{
+		intVal(0, dcgm.DCGM_FI_DEV_NVLINK_TX_BANDWIDTH_L0, 5),
+		intVal(0, dcgm.DCGM_FI_DEV_NVLINK_TX_BANDWIDTH_L1, 0),
+		intVal(0, dcgm.DCGM_FI_DEV_NVLINK_TX_BANDWIDTH_L2, 0),
+		intVal(0, dcgm.DCGM_FI_DEV_NVLINK_TX_BANDWIDTH_L12, 0), // A100: no link 12
+		intVal(0, dcgm.DCGM_FI_DEV_NVLINK_RX_BANDWIDTH_L3, 0),  // not supported
+	}}
+	eq(t, gather(t, newNVLinkCollector(f, gpus(0), st)),
+		`ml_nvlink_bandwidth_kbps{direction=tx,gpu_index=0,link_index=0} 5`,
+		`ml_nvlink_bandwidth_kbps{direction=tx,gpu_index=0,link_index=1} 0`,
+		`ml_nvlink_bandwidth_kbps{direction=tx,gpu_index=0,link_index=2} 0`,
+	)
+}
+
+// D13 (O6): with no link status from DCGM, or for a GPU it didn't list,
+// every link with a real value is reported, as in O5.
+func TestD13NoLinkStatus(t *testing.T) {
+	vals := []dcgm.FieldValue_v2{
+		intVal(0, dcgm.DCGM_FI_DEV_NVLINK_TX_BANDWIDTH_L12, 1),
+		intVal(1, dcgm.DCGM_FI_DEV_NVLINK_TX_BANDWIDTH_L12, 2),
+	}
+	eq(t, gather(t, newNVLinkCollector(&fakeDCGM{values: vals}, gpus(0, 1), nil)),
+		`ml_nvlink_bandwidth_kbps{direction=tx,gpu_index=0,link_index=12} 1`,
+		`ml_nvlink_bandwidth_kbps{direction=tx,gpu_index=1,link_index=12} 2`,
+	)
+	// Status lists only GPU 0 (links 0-11), so GPU 0's link 12 is dropped and
+	// GPU 1, which it didn't list, falls back to every value.
+	twelve := map[uint]dcgm.Link_State{}
+	for i := uint(0); i < 12; i++ {
+		twelve[i] = dcgm.LS_UP
+	}
+	got := gather(t, newNVLinkCollector(&fakeDCGM{values: vals}, gpus(0, 1), linkStatus(0, twelve)))
+	eq(t, got, `ml_nvlink_bandwidth_kbps{direction=tx,gpu_index=1,link_index=12} 2`)
+}
+
+func TestLinkMasks(t *testing.T) {
+	st := []dcgm.NvLinkStatus{
+		{ParentId: 0, ParentType: dcgm.FE_GPU, State: dcgm.LS_UP, Index: 0},
+		{ParentId: 0, ParentType: dcgm.FE_GPU, State: dcgm.LS_DOWN, Index: 17},
+		{ParentId: 0, ParentType: dcgm.FE_GPU, State: dcgm.LS_UP, Index: 18},   // past the max
+		{ParentId: 0, ParentType: dcgm.FE_SWITCH, State: dcgm.LS_UP, Index: 3}, // NVSwitch port
+		{ParentId: 200, ParentType: dcgm.FE_GPU, State: dcgm.LS_UP, Index: 1},  // ID past the label table
+		{ParentId: 2, ParentType: dcgm.FE_GPU, State: dcgm.LS_NOT_SUPPORTED, Index: 4},
+	}
+	m, listed := linkMasks(st)
+	if m[0] != 1|1<<17 || m[2] != 0 || listed != 1|1<<2 {
+		t.Fatalf("masks %b %b, listed %b", m[0], m[2], listed)
+	}
+	if m, l := linkMasks(nil); m != nil || l != 0 {
+		t.Fatal("no status should give nil")
+	}
+	if m, l := linkMasks(st[3:4]); m != nil || l != 0 {
+		t.Fatal("NVSwitch links only should give nil")
 	}
 }

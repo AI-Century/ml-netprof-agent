@@ -175,8 +175,11 @@ per line, keys in exactly this order, no spaces:
   an error status or one of DCGM's blank sentinels (blank, not found, not
   supported, not permitted) is skipped. DCGM refreshes the fields every
   `nvlink.watch_interval_ms` (default 1000, at least 100; the original left
-  DCGM's 30 s default), so a value is at most that old. The Rust collector has
-  no DCGM path and ignores the `nvlink` keys. [D01–D09]
+  DCGM's 30 s default), so a value is at most that old. Links L0–L17 are
+  watched; a link DCGM's link status says the GPU doesn't have is never
+  reported, and a GPU the status doesn't list reports every link with a real
+  value. The Rust collector has no DCGM path and ignores the `nvlink` keys.
+  [D01–D13]
 
 ## 7. Replay mode (for tests)
 
