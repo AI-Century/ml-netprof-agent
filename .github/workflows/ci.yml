@@ -135,21 +135,58 @@ jobs:
           python3 ../scripts/ci/cargotest_summary.py ../cargo-test.txt "cargo test (${{ matrix.arch }})" $rc
 
   build:
-    name: build linux/${{ matrix.goarch }} ${{ matrix.tags || 'ethernet' }}
+    # O10: every build the Makefile offers, on a machine of that
+    # architecture, and the static ones run for a few seconds on its real
+    # /proc and /sys (scripts/ci/smoke.py), so arm64 binaries are run, not
+    # only cross-compiled.
+    name: build and run (${{ matrix.arch }})
     strategy:
       fail-fast: false
       matrix:
-        goarch: [amd64, arm64]
-        tags: ["", infiniband]
-    runs-on: ubuntu-latest
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+            musl: x86_64-unknown-linux-musl
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            musl: aarch64-unknown-linux-musl
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - name: build (CGO_ENABLED=0)
-        env:
-          CGO_ENABLED: "0"
-          GOOS: linux
-          GOARCH: ${{ matrix.goarch }}
-        run: go build -tags "${{ matrix.tags }}" -o bin/agent ./cmd/agent
+      - name: Rust toolchain
+        run: |
+          if ! command -v rustup >/dev/null; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add ${{ matrix.musl }}
+      - name: build Go (ethernet, infiniband static; nvlink and full with cgo) and Rust (static musl)
+        run: |
+          make build-linux-${{ matrix.arch }} build-linux-ib-${{ matrix.arch }} build-linux-nvidia-${{ matrix.arch }} build-linux-full-${{ matrix.arch }} rust-${{ matrix.arch }}
+          file bin/*
+          for b in bin/agent-linux-${{ matrix.arch }} bin/agent-linux-ib-${{ matrix.arch }} bin/netprof-linux-${{ matrix.arch }}; do
+            file "$b" | grep -qE 'statically linked|static-pie linked' || { echo "$b is not statically linked"; exit 1; }
+          done
+      # The infiniband build stops at start on a host with no
+      # /sys/class/infiniband, as the original agent does, so only the
+      # Ethernet builds are run here; its collector is tested on a fake sysfs.
+      - name: run the Ethernet builds on this machine
+        run: |
+          {
+            echo "### Builds run on linux/${{ matrix.arch }}"
+            echo
+            echo "| Binary | Machine | Size | Samples in 3 s at 100 Hz | Missed deadlines | Run time | Result |"
+            echo "|---|---|---|---|---|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+          rc=0
+          for b in agent-linux-${{ matrix.arch }} netprof-linux-${{ matrix.arch }}; do
+            python3 scripts/ci/smoke.py "bin/$b" --name "$b" >> "$GITHUB_STEP_SUMMARY" || rc=1
+          done
+          ls -l bin >> "$GITHUB_STEP_SUMMARY"
+          exit $rc

@@ -232,6 +232,15 @@ path follows once the NIC path is at parity.
 | I11 | HCA name that is not valid UTF-8 | Label gets U+FFFD per bad byte (the original panicked on the scrape); labels are built once per port | go (`TestI11…`) | CI | O7 |
 | I08 | Real ConnectX on the H100 pair | Bytes match `perfquery` | go, rust | H100 | later |
 
+## A. Architectures and builds (O10)
+
+| ID | Case | Expected | Kind | Where | Status |
+|---|---|---|---|---|---|
+| A01 | Go Ethernet and InfiniBand builds (`CGO_ENABLED=0`) and the Rust musl build, on linux/amd64 and linux/arm64 | Each builds and is statically linked | build | CI | now |
+| A02 | Go NVLink and full builds (cgo, go-dcgm) on linux/amd64 and linux/arm64 | Each builds; libdcgm is loaded at run time, so the build machine needs no DCGM | build | CI | now |
+| A03 | The static Go and Rust Ethernet builds run for 3 s at 100 Hz on each architecture's own machine, on its real `/proc` and `/sys` (`scripts/ci/smoke.py`) | JSONL starts and ends right, at least 90 % of the samples, `mono_ns` rising, end-line counts agree, `/metrics` answers | run | CI | now |
+| A04 | The arm64 builds on a Jetson Orin and a Raspberry Pi | Same as A03, plus H01–H05 and H07 | run | homelab | by hand |
+
 ## B. Benchmarks (CI, relative only)
 
 CI timings are a regression check only and are not citable: they come from
@@ -294,9 +303,9 @@ compute-sweep's tracer) at each rate, 5 repeats of 10 minutes.
 | H03 | Burst fidelity vs iperf3 schedule (10/50/200 ms bursts every 0.5/5/30 s) | Within one sample interval | same | Traffic and burst log only; analysis not yet |
 | H04 | Counter accuracy vs iperf3 bytes | Within 1 % | same | Yes, with UDP traffic |
 | H05 | Collector cost at 10/100/1000 Hz: CPU %, RSS, allocs/s | Rust < 2 % CPU at 1 kHz | same | Yes (allocs/s for Go builds only) |
-| H06 | Cost to a fixed training run (step time) | < 0.5 % slower | RTX 2060, H100 | Not yet |
+| H06 | Cost to a fixed training run (step time) | < 0.5 % slower | RTX 2060, H100 | Yes, `bench/homelab/steptime.py` |
 | H07 | Binary size, time to first sample | Reported | all | Yes |
-| H08 | Jetson nvethernet glitch seen live | Rejected by analysis (and by O9 once it lands) | Jetson Orin | No, checked by hand |
+| H08 | Jetson nvethernet glitch seen live | Rejected by analysis, and counted as a glitch by O9 | Jetson Orin | No, checked by hand |
 
 Each hardware result records the exact build (Go version and flags, Rust
 profile and target), and only release builds are timed.
@@ -310,5 +319,6 @@ go test -tags infiniband ./...            # plus the InfiniBand collector
 python3 conformance/run.py                # both binaries over every scenario
 bench/micro.sh --out bench-out          # all micro-benchmarks, three-way table in bench-out/report.md
 bench/micro.sh --base ../other-checkout --gate   # also time a base checkout and apply the merge gate
+make build-linux-arm64 rust-arm64 && make smoke BIN=bin/agent-linux-arm64   # build for arm64 and run it for 3 s on this host
 bench/homelab/build.sh && bench/homelab/run.py plan --iface IFACE   # hardware runs, see bench/homelab
 ```
