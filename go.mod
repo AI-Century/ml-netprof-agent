@@ -1,4 +1,4 @@
-module github.com/Yayka/ml-infra-profiler/agent
+module github.com/AI-Century/ml-netprof-agent
 
 go 1.23
 

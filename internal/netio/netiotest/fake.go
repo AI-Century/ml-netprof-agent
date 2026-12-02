@@ -1,7 +1,7 @@
 // Package netiotest provides test helpers for packages that depend on netio.
 package netiotest
 
-import "github.com/Yayka/ml-infra-profiler/agent/internal/netio"
+import "github.com/AI-Century/ml-netprof-agent/internal/netio"
 
 // FakeProvider is an in-memory NetworkStatsProvider for use in unit tests.
 type FakeProvider struct {

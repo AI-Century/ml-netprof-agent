@@ -4,9 +4,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Yayka/ml-infra-profiler/agent/internal/collector"
-	"github.com/Yayka/ml-infra-profiler/agent/internal/netio"
-	"github.com/Yayka/ml-infra-profiler/agent/internal/netio/netiotest"
+	"github.com/AI-Century/ml-netprof-agent/internal/collector"
+	"github.com/AI-Century/ml-netprof-agent/internal/netio"
+	"github.com/AI-Century/ml-netprof-agent/internal/netio/netiotest"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 

@@ -1,7 +1,7 @@
 package collector
 
 import (
-	"github.com/Yayka/ml-infra-profiler/agent/internal/netio"
+	"github.com/AI-Century/ml-netprof-agent/internal/netio"
 	"github.com/prometheus/client_golang/prometheus"
 )
 

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Yayka/ml-infra-profiler/agent/internal/collector"
+	"github.com/AI-Century/ml-netprof-agent/internal/collector"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 )
