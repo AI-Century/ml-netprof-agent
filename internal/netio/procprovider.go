@@ -3,47 +3,101 @@
 // interface's transport under <sysRoot>. Roots are configurable so tests,
 // replay mode and containers (a host /proc mounted elsewhere) can point it
 // at another tree.
+//
+// O2: the file is opened once and re-read with pread into a buffer that is
+// kept between reads and grows when the file outgrows it, and the parse
+// reuses a Parser and the caller's slice, so a read allocates nothing once
+// every interface name has been seen.
 
 package netio
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 )
 
-// ProcProvider reads NIC counters from a procfs root.
+// procBufInitial is the read buffer's first size. /proc/net/dev is about
+// 120 bytes per interface; the buffer doubles until the whole file fits
+// (TESTING.md P16). A variable so tests can start it small.
+var procBufInitial = 4096
+
+// ProcProvider reads NIC counters from a procfs root. It is safe for
+// concurrent use; reads are serialized.
 type ProcProvider struct {
+	mu                sync.Mutex
 	procRoot, sysRoot string
+	path              string
+	f                 *os.File
+	buf               []byte
+	parser            Parser
 	malformed         atomic.Uint64
 }
 
 // NewProcProvider returns a provider reading <procRoot>/net/dev and
 // <sysRoot>/class/net.
 func NewProcProvider(procRoot, sysRoot string) *ProcProvider {
-	return &ProcProvider{procRoot: procRoot, sysRoot: sysRoot}
+	p := &ProcProvider{}
+	p.SetRoots(procRoot, sysRoot)
+	return p
 }
 
 // SetRoots points the provider at another tree (used by replay mode between
-// steps). It must not be called concurrently with Stats.
+// steps). The file is reopened on the next read, even if the roots are
+// unchanged, so a replaced file is never read through a stale descriptor.
 func (p *ProcProvider) SetRoots(procRoot, sysRoot string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	p.procRoot, p.sysRoot = procRoot, sysRoot
+	p.path = filepath.Join(procRoot, "net", "dev")
+	p.closeLocked()
+}
+
+// Close releases the kept-open file. The provider reopens it if used again.
+func (p *ProcProvider) Close() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.closeLocked()
+}
+
+func (p *ProcProvider) closeLocked() error {
+	if p.f == nil {
+		return nil
+	}
+	err := p.f.Close()
+	p.f = nil
+	return err
 }
 
 // SysRoot returns the sysfs root in use.
-func (p *ProcProvider) SysRoot() string { return p.sysRoot }
+func (p *ProcProvider) SysRoot() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.sysRoot
+}
 
 // Malformed returns how many /proc/net/dev lines have been rejected so far.
 func (p *ProcProvider) Malformed() uint64 { return p.malformed.Load() }
 
-// Stats implements NetworkStatsProvider.
+// Stats implements NetworkStatsProvider. The returned slice is the
+// caller's; the sampler uses StatsInto to avoid allocating it.
 func (p *ProcProvider) Stats(include []string) ([]InterfaceStat, error) {
-	data, err := os.ReadFile(filepath.Join(p.procRoot, "net", "dev"))
+	return p.StatsInto(include, nil)
+}
+
+// StatsInto reads every included interface into dst[:0] and returns it.
+func (p *ProcProvider) StatsInto(include []string, dst []InterfaceStat) ([]InterfaceStat, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	data, err := p.readLocked()
 	if err != nil {
-		return nil, fmt.Errorf("read net/dev: %w", err)
+		return dst[:0], fmt.Errorf("read net/dev: %w", err)
 	}
-	stats, bad := ParseProcNetDev(data, include)
+	stats, bad := p.parser.Parse(data, include, dst)
 	if bad > 0 {
 		p.malformed.Add(uint64(bad))
 	}
@@ -53,7 +107,47 @@ func (p *ProcProvider) Stats(include []string) ([]InterfaceStat, error) {
 	return stats, nil
 }
 
+// readLocked returns the whole file, read with pread from offset 0 through
+// the kept-open descriptor. A failed read closes the descriptor, so the next
+// read opens the file again (it may have been missing, TESTING.md P14).
+func (p *ProcProvider) readLocked() ([]byte, error) {
+	if p.f == nil {
+		f, err := os.Open(p.path)
+		if err != nil {
+			return nil, err
+		}
+		p.f = f
+	}
+	if len(p.buf) == 0 {
+		p.buf = make([]byte, procBufInitial)
+	}
+	off := 0
+	for {
+		n, err := p.f.ReadAt(p.buf[off:], int64(off))
+		off += n
+		if errors.Is(err, io.EOF) {
+			return p.buf[:off], nil
+		}
+		if err != nil {
+			p.closeLocked()
+			return nil, err
+		}
+		if off == len(p.buf) {
+			// Full: the file may be longer. Grow and read on (P16).
+			grown := make([]byte, 2*len(p.buf))
+			copy(grown, p.buf[:off])
+			p.buf = grown
+		}
+	}
+}
+
 // MalformedCounter is implemented by providers that count rejected input.
 type MalformedCounter interface {
 	Malformed() uint64
+}
+
+// StatsIntoer is implemented by providers that can fill a caller's slice
+// instead of allocating one per read. The sampler uses it when available.
+type StatsIntoer interface {
+	StatsInto(include []string, dst []InterfaceStat) ([]InterfaceStat, error)
 }

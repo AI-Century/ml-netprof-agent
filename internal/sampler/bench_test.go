@@ -51,11 +51,12 @@ func BenchmarkTick(b *testing.B) {
 			b.Fatal(err)
 		}
 		r := NewRing(256, len(first)+4)
+		var stats []netio.InterfaceStat
 		b.Run(size, func(b *testing.B) {
 			b.ReportAllocs()
 			for i := 0; i < b.N; i++ {
-				stats, err := p.Stats(nil)
-				if err != nil {
+				var err error
+				if stats, err = p.StatsInto(nil, stats); err != nil {
 					b.Fatal(err)
 				}
 				r.Push(int64(i), 0, stats)

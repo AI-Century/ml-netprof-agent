@@ -80,6 +80,7 @@ type Sampler struct {
 	originWall atomic.Pointer[time.Time]
 	wallNs     func() int64
 	probe      []netio.InterfaceStat
+	buf        []netio.InterfaceStat // reused per read when src is a netio.StatsIntoer (O2)
 }
 
 // New builds a Sampler on the system clock. It reads src once to size the
@@ -214,7 +215,7 @@ func (s *Sampler) Run(ctx context.Context) {
 		}
 		k++
 
-		stats, err := s.src.Stats(s.include)
+		stats, err := s.read()
 		end := s.clock.Now()
 		if err != nil {
 			s.readErrors.Add(1)
@@ -228,6 +229,19 @@ func (s *Sampler) Run(ctx context.Context) {
 		s.lastT.Store(now)
 		s.samples.Add(1)
 	}
+}
+
+// read takes one reading from the source, into the sampler's own slice when
+// the source can fill one. Ring.Push copies it, so reusing it is safe.
+func (s *Sampler) read() ([]netio.InterfaceStat, error) {
+	if si, ok := s.src.(netio.StatsIntoer); ok {
+		stats, err := si.StatsInto(s.include, s.buf)
+		if cap(stats) > cap(s.buf) {
+			s.buf = stats[:0]
+		}
+		return stats, err
+	}
+	return s.src.Stats(s.include)
 }
 
 // LatestProvider serves the newest sample in a Ring through the

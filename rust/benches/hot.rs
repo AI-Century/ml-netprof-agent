@@ -6,7 +6,7 @@
 
 use criterion::{BenchmarkId, Criterion, Throughput};
 use netprof::jsonl::push_sample;
-use netprof::netio::{InterfaceStat, ProcProvider, Source, detect_transport, parse_proc_net_dev};
+use netprof::netio::{InterfaceStat, Parser, ProcProvider, Source, detect_transport};
 use netprof::ring::{Ring, Sample};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
@@ -68,22 +68,23 @@ type Case = (&'static str, &'static str, Box<dyn FnMut()>);
 fn cases() -> Vec<Case> {
     let mut v: Vec<Case> = Vec::new();
     for size in SIZES {
-        let path = fixtures().join(size).join("proc/net/dev");
+        let mut p = provider(size);
         v.push((
             "Read",
             size,
             Box::new(move || {
-                black_box(std::fs::read(&path).unwrap());
+                black_box(p.read().unwrap());
             }),
         ));
 
         let data = std::fs::read(fixtures().join(size).join("proc/net/dev")).unwrap();
+        let mut parser = Parser::default();
         let mut out = Vec::new();
         v.push((
             "Parse",
             size,
             Box::new(move || {
-                black_box(parse_proc_net_dev(&data, &[], &mut out));
+                black_box(parser.parse(&data, &[], &mut out));
             }),
         ));
 

@@ -7,6 +7,8 @@
 
 package netio
 
+import "bytes"
+
 // MaxIfaceName is the longest interface name the kernel allows (IFNAMSIZ 16
 // including the terminating NUL).
 const MaxIfaceName = 15
@@ -100,18 +102,41 @@ func parseLine(line []byte) (name []byte, rxB, rxP, txB, txP uint64, ok bool) {
 // §1 and returns the kept interfaces (Transport left empty) in file order,
 // and how many data lines were rejected as malformed. lo and lo0 are dropped
 // without counting; include filters by name prefix when not empty.
+//
+// It is a one-shot wrapper around Parser; the sampler keeps a Parser so
+// repeated reads do not allocate.
 func ParseProcNetDev(data []byte, include []string) ([]InterfaceStat, int) {
-	var out []InterfaceStat
+	var p Parser
+	return p.Parse(data, include, nil)
+}
+
+// Parser parses /proc/net/dev repeatedly without allocating once it has seen
+// every interface name (O2). It interns names, so a name is allocated once
+// for as long as the interface exists, and checks duplicates in O(1) with a
+// per-read generation stamp instead of scanning the interfaces kept so far.
+// A Parser is not safe for concurrent use.
+type Parser struct {
+	names map[string]*nameEntry
+	gen   uint64
+}
+
+type nameEntry struct {
+	name string
+	seen uint64 // the read (generation) that last kept this name
+}
+
+// Parse appends the kept interfaces to dst[:0] and returns them, with the
+// number of rejected lines. The rules are ParseProcNetDev's.
+func (p *Parser) Parse(data []byte, include []string, dst []InterfaceStat) ([]InterfaceStat, int) {
+	if p.names == nil {
+		p.names = make(map[string]*nameEntry)
+	}
+	p.gen++
+	out := dst[:0]
 	malformed := 0
 	lineNo := 0
 	for len(data) > 0 {
-		nl := -1
-		for i, c := range data {
-			if c == '\n' {
-				nl = i
-				break
-			}
-		}
+		nl := bytes.IndexByte(data, '\n')
 		lineNo++
 		if nl < 0 {
 			// Unterminated last line: a truncated read (rule 2).
@@ -133,25 +158,43 @@ func ParseProcNetDev(data []byte, include []string) ([]InterfaceStat, int) {
 			malformed++
 			continue
 		}
-		ns := string(name)
-		if ns == "lo" || ns == "lo0" {
+		if string(name) == "lo" || string(name) == "lo0" {
 			continue
 		}
-		if len(include) > 0 && !hasPrefix(ns, include) {
+		if len(include) > 0 && !hasPrefixBytes(name, include) {
 			continue
 		}
-		dup := false
-		for i := range out {
-			if out[i].Name == ns {
-				dup = true
-				break
+		e := p.names[string(name)] // no allocation for the lookup
+		if e == nil {
+			e = &nameEntry{name: string(name)}
+			p.names[e.name] = e
+		}
+		if e.seen == p.gen {
+			malformed++ // the same name twice in one read: the first wins (rule 9)
+			continue
+		}
+		e.seen = p.gen
+		out = append(out, InterfaceStat{Name: e.name, RxBytes: rxB, RxPackets: rxP, TxBytes: txB, TxPackets: txP})
+	}
+	// Interfaces come and go (veths, VFs). Forget names that were not in
+	// this read once they outnumber the live ones, so the table stays
+	// bounded by roughly the number of interfaces that exist.
+	if len(p.names) > 2*len(out)+64 {
+		for k, e := range p.names {
+			if e.seen != p.gen {
+				delete(p.names, k)
 			}
 		}
-		if dup {
-			malformed++
-			continue
-		}
-		out = append(out, InterfaceStat{Name: ns, RxBytes: rxB, RxPackets: rxP, TxBytes: txB, TxPackets: txP})
 	}
 	return out, malformed
+}
+
+// hasPrefixBytes is hasPrefix for a name still in the read buffer.
+func hasPrefixBytes(name []byte, prefixes []string) bool {
+	for _, pre := range prefixes {
+		if len(name) >= len(pre) && string(name[:len(pre)]) == pre {
+			return true
+		}
+	}
+	return false
 }

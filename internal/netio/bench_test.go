@@ -25,14 +25,19 @@ func benchFixtures(tb testing.TB) string {
 
 var benchSizes = []string{"small", "large"}
 
-// B01: one read of /proc/net/dev.
+// B01: one read of /proc/net/dev, as the provider does it (O2: pread
+// through a kept-open descriptor into a reused buffer).
 func BenchmarkRead(b *testing.B) {
 	for _, size := range benchSizes {
-		path := filepath.Join(benchFixtures(b), size, "proc", "net", "dev")
+		root := filepath.Join(benchFixtures(b), size)
+		p := NewProcProvider(filepath.Join(root, "proc"), filepath.Join(root, "sys"))
 		b.Run(size, func(b *testing.B) {
 			b.ReportAllocs()
 			for i := 0; i < b.N; i++ {
-				if _, err := os.ReadFile(path); err != nil {
+				p.mu.Lock()
+				_, err := p.readLocked()
+				p.mu.Unlock()
+				if err != nil {
 					b.Fatal(err)
 				}
 			}
@@ -40,18 +45,20 @@ func BenchmarkRead(b *testing.B) {
 	}
 }
 
-// B02: parsing a file already in memory.
+// B02: parsing a file already in memory, with the Parser the provider keeps.
 func BenchmarkParse(b *testing.B) {
 	for _, size := range benchSizes {
 		data, err := os.ReadFile(filepath.Join(benchFixtures(b), size, "proc", "net", "dev"))
 		if err != nil {
 			b.Fatal(err)
 		}
+		var p Parser
+		var out []InterfaceStat
 		b.Run(size, func(b *testing.B) {
 			b.ReportAllocs()
 			b.SetBytes(int64(len(data)))
 			for i := 0; i < b.N; i++ {
-				ParseProcNetDev(data, nil)
+				out, _ = p.Parse(data, nil, out)
 			}
 		})
 	}
@@ -84,10 +91,12 @@ func BenchmarkStats(b *testing.B) {
 	for _, size := range benchSizes {
 		root := filepath.Join(benchFixtures(b), size)
 		p := NewProcProvider(filepath.Join(root, "proc"), filepath.Join(root, "sys"))
+		var out []InterfaceStat
 		b.Run(size, func(b *testing.B) {
 			b.ReportAllocs()
 			for i := 0; i < b.N; i++ {
-				if _, err := p.Stats(nil); err != nil {
+				var err error
+				if out, err = p.StatsInto(nil, out); err != nil {
 					b.Fatal(err)
 				}
 			}
