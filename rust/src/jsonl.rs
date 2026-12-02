@@ -3,7 +3,9 @@
 
 use crate::netio::{Name, Transport};
 use crate::ring::{Ring, Sample};
+use crate::sampler::{Counters, GlitchEvent};
 use std::io::{self, BufWriter, Write};
+use std::sync::Arc;
 
 pub struct StartInfo<'a> {
     pub collector: &'a str,
@@ -106,6 +108,25 @@ pub fn push_sample(b: &mut Vec<u8>, wall_ns: i64, s: &Sample) {
     }
 }
 
+/// One glitch line (O9), ending in '\n'.
+pub fn push_glitch(b: &mut Vec<u8>, wall_ns: i64, e: &GlitchEvent) {
+    b.extend_from_slice(b"{\"t\":");
+    push_t(b, wall_ns);
+    b.extend_from_slice(b",\"mono_ns\":");
+    push_i64(b, e.t);
+    b.extend_from_slice(b",\"src\":\"meta\",\"event\":\"glitch\",\"dev\":");
+    push_str(b, e.g.name.as_bytes());
+    b.extend_from_slice(b",\"dir\":\"");
+    b.extend_from_slice(e.g.dir_name().as_bytes());
+    b.extend_from_slice(b"\",\"delta\":");
+    push_u64(b, e.g.delta);
+    b.extend_from_slice(b",\"elapsed_ns\":");
+    push_i64(b, e.g.elapsed_ns);
+    b.extend_from_slice(b",\"link_mbps\":");
+    push_i64(b, e.g.link_mbps);
+    b.extend_from_slice(b"}\n");
+}
+
 pub struct Writer<W: Write> {
     w: BufWriter<W>,
     line: Vec<u8>,
@@ -114,6 +135,10 @@ pub struct Writer<W: Write> {
     lost: u64,
     mono_origin: i64,
     wall_origin: i64,
+    /// Glitch lines (O9): where events come from, and those taken but not
+    /// yet written.
+    glitches: Option<Arc<Counters>>,
+    pending: Vec<GlitchEvent>,
 }
 
 impl<W: Write> Writer<W> {
@@ -126,7 +151,37 @@ impl<W: Write> Writer<W> {
             lost: 0,
             mono_origin: 0,
             wall_origin: 0,
+            glitches: None,
+            pending: Vec::new(),
         }
+    }
+
+    /// Makes the writer write a glitch line for each event the sampler
+    /// queues in `c`, after the net rows of the sample it was found in.
+    pub fn set_glitch_source(&mut self, c: Arc<Counters>) {
+        self.glitches = Some(c);
+    }
+
+    fn take_glitches(&mut self) {
+        if let Some(c) = &self.glitches {
+            c.take_glitch_events(&mut self.pending);
+        }
+    }
+
+    /// Writes the pending events with t < `t`, or t <= `t` when `through`.
+    fn write_glitches(&mut self, t: i64, through: bool) -> io::Result<()> {
+        let mut n = 0;
+        while n < self.pending.len() && (self.pending[n].t < t || through && self.pending[n].t == t)
+        {
+            let e = self.pending[n];
+            self.line.clear();
+            let wall = self.wall(e.t);
+            push_glitch(&mut self.line, wall, &e);
+            self.w.write_all(&self.line)?;
+            n += 1;
+        }
+        self.pending.drain(..n);
+        Ok(())
     }
 
     fn wall(&self, mono: i64) -> i64 {
@@ -207,6 +262,9 @@ impl<W: Write> Writer<W> {
         let mut total = 0;
         loop {
             let (n, lost) = ring.since(self.after, &mut self.batch);
+            // The sampler queues a sample's glitches before pushing it, so
+            // every sample since returned has its glitches queued by now.
+            self.take_glitches();
             if lost > 0 && n > 0 {
                 self.lost += lost;
                 let t = self.wall(self.batch[0].t);
@@ -223,10 +281,14 @@ impl<W: Write> Writer<W> {
                 return Ok(total);
             }
             for i in 0..n {
-                let wall = self.wall(self.batch[i].t);
+                let t = self.batch[i].t;
+                // Glitches of samples that were overwritten come first.
+                self.write_glitches(t, false)?;
+                let wall = self.wall(t);
                 self.line.clear();
                 push_sample(&mut self.line, wall, &self.batch[i]);
                 self.w.write_all(&self.line)?;
+                self.write_glitches(t, true)?;
                 self.after = self.batch[i].seq;
             }
             self.line.clear();
@@ -242,7 +304,11 @@ impl<W: Write> Writer<W> {
         self.lost
     }
 
+    /// Writes any glitch lines still pending, then the end line, and
+    /// flushes.
     pub fn end(&mut self, e: &EndInfo) -> io::Result<()> {
+        self.take_glitches();
+        self.write_glitches(e.mono_ns, true)?;
         let t = self.wall(e.mono_ns);
         let lost = self.lost;
         let b = &mut self.line;

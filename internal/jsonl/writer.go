@@ -48,6 +48,54 @@ type Writer struct {
 	lost       uint64
 	monoOrigin int64
 	wallOrigin int64
+
+	// Glitch lines (O9): where to take events from, and the ones taken but
+	// not yet written.
+	glitches func([]sampler.GlitchEvent) []sampler.GlitchEvent
+	pending  []sampler.GlitchEvent
+}
+
+// SetGlitchSource makes the writer write a glitch line for each event take
+// returns (normally Sampler.TakeGlitchEvents), after the net rows of the
+// sample it was found in.
+func (w *Writer) SetGlitchSource(take func([]sampler.GlitchEvent) []sampler.GlitchEvent) {
+	w.glitches = take
+}
+
+// AppendGlitch appends one glitch line, ending in '\n', to b.
+func AppendGlitch(b []byte, wallNs int64, e *sampler.GlitchEvent) []byte {
+	b = append(b, `{"t":`...)
+	b = AppendT(b, wallNs)
+	b = append(b, `,"mono_ns":`...)
+	b = strconv.AppendInt(b, e.T, 10)
+	b = append(b, `,"src":"meta","event":"glitch","dev":`...)
+	b = AppendString(b, e.Name)
+	b = append(b, `,"dir":"`...)
+	b = append(b, e.DirName()...)
+	b = append(b, `","delta":`...)
+	b = strconv.AppendUint(b, e.Delta, 10)
+	b = append(b, `,"elapsed_ns":`...)
+	b = strconv.AppendInt(b, e.ElapsedNs, 10)
+	b = append(b, `,"link_mbps":`...)
+	b = strconv.AppendInt(b, e.LinkMbps, 10)
+	return append(b, "}\n"...)
+}
+
+// writeGlitches writes the pending events with T < t, or T <= t when
+// through is set, in order.
+func (w *Writer) writeGlitches(t int64, through bool) error {
+	n := 0
+	for n < len(w.pending) && (w.pending[n].T < t || through && w.pending[n].T == t) {
+		w.line = AppendGlitch(w.line[:0], w.wall(w.pending[n].T), &w.pending[n])
+		if _, err := w.w.Write(w.line); err != nil {
+			return err
+		}
+		n++
+	}
+	if n > 0 {
+		w.pending = append(w.pending[:0], w.pending[n:]...)
+	}
+	return nil
 }
 
 // New returns a Writer on w. batch is how many samples it copies out of
@@ -192,6 +240,11 @@ func (w *Writer) Drain(r *sampler.Ring) (int, error) {
 	total := 0
 	for {
 		n, lost := r.Since(w.after, w.batch)
+		// The sampler queues a sample's glitches before pushing it, so every
+		// sample Since returned has its glitches in the queue by now.
+		if w.glitches != nil {
+			w.pending = w.glitches(w.pending)
+		}
 		if lost > 0 && n > 0 {
 			w.lost += lost
 			b := append(w.line[:0], `{"t":`...)
@@ -209,8 +262,15 @@ func (w *Writer) Drain(r *sampler.Ring) (int, error) {
 		}
 		for i := 0; i < n; i++ {
 			s := &w.batch[i]
+			// Glitches of samples that were overwritten come first.
+			if err := w.writeGlitches(s.T, false); err != nil {
+				return total, err
+			}
 			w.line = AppendSample(w.line[:0], w.wall(s.T), s)
 			if _, err := w.w.Write(w.line); err != nil {
+				return total, err
+			}
+			if err := w.writeGlitches(s.T, true); err != nil {
 				return total, err
 			}
 			w.after = s.Seq
@@ -226,8 +286,14 @@ func (w *Writer) Flush() error { return w.w.Flush() }
 // them.
 func (w *Writer) Lost() uint64 { return w.lost }
 
-// End writes the end line and flushes.
+// End writes any glitch lines still pending, then the end line, and flushes.
 func (w *Writer) End(e EndInfo) error {
+	if w.glitches != nil {
+		w.pending = w.glitches(w.pending)
+	}
+	if err := w.writeGlitches(e.MonoNs, true); err != nil {
+		return err
+	}
 	b := append(w.line[:0], `{"t":`...)
 	b = AppendT(b, w.wall(e.MonoNs))
 	b = append(b, `,"src":"meta","event":"end","samples":`...)

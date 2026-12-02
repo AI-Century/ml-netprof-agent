@@ -3,10 +3,12 @@
 //! degraded-gap rules.
 
 use crate::clock::Clock;
-use crate::netio::{InterfaceStat, Source};
+use crate::netio::{Glitch, InterfaceStat, Name, NameHasher, Source};
 use crate::ring::Ring;
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::hash::BuildHasherDefault;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering::Relaxed};
+use std::sync::{Arc, Mutex};
 
 pub const MAX_RATE_HZ: f64 = 10000.0;
 pub const MAX_BUFFER_SAMPLES: f64 = 10_000_000.0;
@@ -56,6 +58,64 @@ pub struct Counters {
     pub origin_mono: AtomicI64,
     pub origin_wall: AtomicI64,
     pub started: AtomicBool,
+    /// Counter glitches (O9): counts for /metrics and events for the writer.
+    pub glitches: Mutex<Glitches>,
+}
+
+/// A glitch found in the sample taken at `t`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GlitchEvent {
+    pub t: i64,
+    pub g: Glitch,
+}
+
+/// Caps the glitch events waiting for the writer; past it, events are only
+/// counted. Same as sampler.MaxPendingGlitches in Go.
+pub const MAX_PENDING_GLITCHES: usize = 4096;
+
+/// Glitch counts per interface ([rx, tx]) and the queue for the writer,
+/// which is only filled once `queue_on` is set (when JSONL is written).
+#[derive(Default, Debug)]
+pub struct Glitches {
+    pub counts: HashMap<Name, [u64; 2], BuildHasherDefault<NameHasher>>,
+    pub queue: Vec<GlitchEvent>,
+    pub queue_on: bool,
+}
+
+impl Counters {
+    /// Makes the sampler queue glitch events for `take_glitch_events`.
+    pub fn enable_glitch_events(&self) {
+        self.glitches
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .queue_on = true;
+    }
+    /// Appends the queued glitch events, oldest first, to dst.
+    pub fn take_glitch_events(&self, dst: &mut Vec<GlitchEvent>) {
+        dst.append(
+            &mut self
+                .glitches
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .queue,
+        );
+    }
+    /// Every interface with at least one glitch, sorted by name.
+    pub fn glitch_counts(&self) -> Vec<(Name, [u64; 2])> {
+        let g = self.glitches.lock().unwrap_or_else(|e| e.into_inner());
+        let mut out: Vec<_> = g.counts.iter().map(|(n, c)| (*n, *c)).collect();
+        out.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
+        out
+    }
+    fn record_glitches(&self, t: i64, gs: &[Glitch]) {
+        let mut g = self.glitches.lock().unwrap_or_else(|e| e.into_inner());
+        for x in gs {
+            g.counts.entry(x.name).or_default()[x.dir as usize] += 1;
+            if g.queue_on && g.queue.len() < MAX_PENDING_GLITCHES {
+                g.queue.push(GlitchEvent { t, g: *x });
+            }
+        }
+    }
 }
 
 pub struct Sampler<S: Source, C: Clock> {
@@ -69,6 +129,7 @@ pub struct Sampler<S: Source, C: Clock> {
     counters: Arc<Counters>,
     probe: Vec<InterfaceStat>,
     scratch: Vec<InterfaceStat>,
+    gbuf: Vec<Glitch>,
 }
 
 impl<S: Source, C: Clock> Sampler<S, C> {
@@ -100,6 +161,7 @@ impl<S: Source, C: Clock> Sampler<S, C> {
             ring: Arc::new(Ring::new(capacity, ifaces)),
             counters,
             scratch: Vec::with_capacity(ifaces),
+            gbuf: Vec::new(),
             probe,
         })
     }
@@ -155,12 +217,19 @@ impl<S: Source, C: Clock> Sampler<S, C> {
             }
             k += 1;
 
-            let res = self.src.stats(&self.include, &mut self.scratch);
+            let res = self.src.stats_at(now, &self.include, &mut self.scratch);
             let end = self.clock.now();
             self.counters.malformed.store(self.src.malformed(), Relaxed);
             if res.is_err() {
                 self.counters.read_errors.fetch_add(1, Relaxed);
                 continue;
+            }
+            // Glitches are counted and queued before the sample is pushed,
+            // so a writer that sees the sample also sees its glitches.
+            self.src.take_glitches(&mut self.gbuf);
+            if !self.gbuf.is_empty() {
+                self.counters.record_glitches(now, &self.gbuf);
+                self.gbuf.clear();
             }
             if let Some(prev) = last
                 && now - prev > self.degraded_gap

@@ -227,6 +227,9 @@ fn main() {
     let ifaces = start_info.ifaces.clone();
     let rate_hz = smp.rate_hz();
 
+    if !f.jsonl.is_empty() {
+        counters.enable_glitch_events();
+    }
     let writer = (!f.jsonl.is_empty()).then(|| {
         let (counters, ring, done, path) = (
             counters.clone(),
@@ -314,6 +317,7 @@ fn write_jsonl(
         wall_origin: counters.origin_wall.load(Relaxed),
     };
     let mut w = Writer::new(file, 1024);
+    w.set_glitch_source(counters.clone());
     w.start(&si)?;
     loop {
         let finished = done.load(Acquire);

@@ -96,6 +96,30 @@ impl Exporter {
             "Lines of /proc/net/dev rejected as malformed; the interface on that line was left out of that sample.",
             c.malformed.load(Relaxed),
         );
+        let glitches = c.glitch_counts();
+        if !glitches.is_empty() {
+            let name = "ml_net_counter_glitches_total";
+            family(
+                &mut out,
+                name,
+                "counter",
+                "Byte counter steps faster than the interface's link speed (O9); the raw values are kept. Only interfaces with a glitch have a series.",
+            );
+            for (n, counts) in glitches {
+                let iface = label_utf8(n.as_bytes());
+                for (dir, v) in [("rx", counts[0]), ("tx", counts[1])] {
+                    if v == 0 {
+                        continue;
+                    }
+                    out.push_str(name);
+                    out.push_str("{direction=\"");
+                    out.push_str(dir);
+                    out.push_str("\",interface=\"");
+                    escape_label(&mut out, &iface);
+                    let _ = writeln!(out, "\"}} {}", v as f64);
+                }
+            }
+        }
         gauge(
             &mut out,
             "ml_sampler_rate_hz",

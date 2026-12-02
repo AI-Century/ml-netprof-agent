@@ -42,6 +42,9 @@ builds the no-cgo binaries for both.
 - `/proc/net/dev` is parsed by the fork's own parser (`internal/netio/procnetdev.go`) rather than
   gopsutil, which panicked on a short line. A bad line now drops only that interface and is counted in
   `ml_net_malformed_lines_total`.
+- A byte counter that grows faster than twice its link speed (the Jetson nvethernet 2³² jump, for one)
+  is counted in `ml_net_counter_glitches_total` and gets a `glitch` line in the JSONL, next to the raw
+  value, which is still written as read (O9; [CONTRACT §5](docs/CONTRACT.md)).
 - `-replay DIR` runs the whole pipeline over a recorded scenario on a fake clock; the conformance suite
   uses it to hold this agent and the Rust collector to the same output, byte for byte.
 

@@ -77,8 +77,8 @@ fn roots(dir: &Path, step: &str) -> (PathBuf, PathBuf) {
     (d.join("proc"), d.join("sys"))
 }
 
-impl Source for ReplaySource {
-    fn stats(&mut self, include: &[Vec<u8>], out: &mut Vec<InterfaceStat>) -> io::Result<()> {
+impl ReplaySource {
+    fn next_step(&mut self) {
         let step = if self.calls == 0 {
             &self.probe
         } else {
@@ -90,7 +90,25 @@ impl Source for ReplaySource {
         if self.calls - 1 == self.steps.len() {
             self.stop.store(true, Relaxed);
         }
+    }
+}
+
+impl Source for ReplaySource {
+    fn stats(&mut self, include: &[Vec<u8>], out: &mut Vec<InterfaceStat>) -> io::Result<()> {
+        self.next_step();
         self.p.stats(include, out)
+    }
+    fn stats_at(
+        &mut self,
+        t: i64,
+        include: &[Vec<u8>],
+        out: &mut Vec<InterfaceStat>,
+    ) -> io::Result<()> {
+        self.next_step();
+        self.p.stats_at(t, include, out)
+    }
+    fn take_glitches(&mut self, dst: &mut Vec<crate::netio::Glitch>) {
+        self.p.take_glitches(dst)
     }
     fn malformed(&self) -> u64 {
         self.p.malformed()
@@ -165,12 +183,14 @@ pub fn run(
     si.wall_origin = sc.wall_origin_ns;
 
     let wall = sc.wall_origin_ns;
+    smp.counters().enable_glitch_events();
     smp.run(&stop, || wall);
 
     let f =
         std::fs::File::create(jsonl_path).map_err(|e| format!("{}: {e}", jsonl_path.display()))?;
     let io = |e: io::Error| format!("write {}: {e}", jsonl_path.display());
     let mut w = Writer::new(f, 256);
+    w.set_glitch_source(smp.counters());
     w.start(&si).map_err(io)?;
     let ring = smp.ring();
     w.drain(&ring).map_err(io)?;

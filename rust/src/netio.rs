@@ -315,10 +315,57 @@ pub fn parse_speed(raw: &[u8]) -> Option<i64> {
     Some(v as i64)
 }
 
+/// How many times the link's line rate a byte counter may appear to grow
+/// before the step counts as a glitch (O9). Same as netio.GlitchSlack in Go.
+pub const GLITCH_SLACK: u64 = 2;
+
+/// One counter step faster than the link (O9): `delta` bytes in
+/// `elapsed_ns`, measured from the sample at which the counter last changed,
+/// on a link negotiated at `link_mbps`. Ports internal/netio/glitch.go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct Glitch {
+    pub name: Name,
+    /// 0 rx, 1 tx.
+    pub dir: u8,
+    pub delta: u64,
+    pub elapsed_ns: i64,
+    pub link_mbps: i64,
+}
+
+impl Glitch {
+    pub fn dir_name(&self) -> &'static str {
+        if self.dir == 0 { "rx" } else { "tx" }
+    }
+}
+
+/// Whether `delta` bytes in `elapsed_ns` is more than GLITCH_SLACK times what
+/// a `mbps` link carries: delta × 4000 > mbps × elapsed_ns, exactly, in 128
+/// bits.
+pub fn over_link(delta: u64, mbps: i64, elapsed_ns: i64) -> bool {
+    if mbps <= 0 || elapsed_ns <= 0 {
+        return false;
+    }
+    (delta as u128) * (8_000_000_000 / (GLITCH_SLACK as u128 * 1_000_000))
+        > (mbps as u128) * (elapsed_ns as u128)
+}
+
 /// A source of NIC counters for the sampler.
 pub trait Source {
     /// Reads every included interface into `out` (cleared first).
     fn stats(&mut self, include: &[Vec<u8>], out: &mut Vec<InterfaceStat>) -> io::Result<()>;
+    /// `stats` for a sample taken at monotonic time `t`. A source that knows
+    /// link speeds also checks each byte counter against them (O9); take the
+    /// glitches found with `take_glitches`.
+    fn stats_at(
+        &mut self,
+        _t: i64,
+        include: &[Vec<u8>],
+        out: &mut Vec<InterfaceStat>,
+    ) -> io::Result<()> {
+        self.stats(include, out)
+    }
+    /// Appends the glitches found since the last call to `dst`.
+    fn take_glitches(&mut self, _dst: &mut Vec<Glitch>) {}
     /// Lines rejected as malformed so far.
     fn malformed(&self) -> u64 {
         0
@@ -331,6 +378,9 @@ pub const PROC_BUF_INITIAL: usize = 4096;
 /// Reads <proc_root>/net/dev and detects transport under <sys_root>.
 ///
 /// O3: each interface's transport is cached while it stays present.
+///
+/// O9: with `stats_at`, each byte counter is also checked against the link
+/// speed read when its interface was found.
 ///
 /// O2: the file is opened once and re-read with pread from offset 0 into a
 /// buffer kept between reads, which grows when the file outgrows it; the
@@ -347,13 +397,26 @@ pub struct ProcProvider {
     malformed: u64,
     transports: HashMap<Name, Cached, BuildHasherDefault<NameHasher>>,
     reads: u64,
+    glitches: Vec<Glitch>,
 }
 
-/// A cached transport (O3) and the read that last saw its interface.
-#[derive(Clone, Copy)]
+/// A cached transport (O3) and the read that last saw its interface, with
+/// the glitch check's state (O9) boxed so the map's entries stay small for
+/// the transport pass.
 struct Cached {
     transport: Transport,
     seen: u64,
+    g: Box<GlitchState>,
+}
+
+/// The link speed read when the transport was (0 if unknown) and, per
+/// direction, the last value and when it was first seen.
+#[derive(Default)]
+struct GlitchState {
+    mbps: i64,
+    valid: bool,
+    last: [u64; 2],
+    chg: [i64; 2],
 }
 
 impl ProcProvider {
@@ -379,6 +442,7 @@ impl ProcProvider {
             malformed: 0,
             transports: HashMap::default(),
             reads: 0,
+            glitches: Vec::new(),
         }
     }
     /// Points the provider at another tree. The file is reopened on the
@@ -411,19 +475,59 @@ impl ProcProvider {
     /// since the name may then belong to another device (S11); while it
     /// stays present it is not read again.
     pub fn apply_transport(&mut self, stats: &mut [InterfaceStat]) {
+        self.apply::<false>(stats, 0);
+    }
+
+    /// apply_transport, and with CHECK the glitch check (O9) for a sample
+    /// taken at `t`. The link speed is read when the transport is detected,
+    /// and the check starts over then; the first checked read after that
+    /// only records the counters. CHECK is a constant so the transport-only
+    /// pass compiles to the loop it was before O9.
+    fn apply<const CHECK: bool>(&mut self, stats: &mut [InterfaceStat], t: i64) {
         self.reads += 1;
         let now = self.reads;
         for s in stats.iter_mut() {
             let sys = &self.sys_root;
-            let c = self.transports.entry(s.name).or_insert(Cached {
+            let c = self.transports.entry(s.name).or_insert_with(|| Cached {
                 transport: Transport::Unknown,
                 seen: 0,
+                g: Box::default(),
             });
             if c.seen == 0 || c.seen != now - 1 {
                 c.transport = detect_transport(sys, &s.name);
+                c.g.mbps = link_speed_mbps(sys, &s.name).unwrap_or(0);
+                c.g.valid = false;
             }
             c.seen = now;
             s.transport = c.transport;
+            if !CHECK {
+                continue;
+            }
+            let c = &mut *c.g;
+            let vals = [s.rx_bytes, s.tx_bytes];
+            if !c.valid {
+                c.valid = true;
+                c.last = vals;
+                c.chg = [t; 2];
+                continue;
+            }
+            for (d, &v) in vals.iter().enumerate() {
+                if v == c.last[d] {
+                    continue;
+                }
+                // A drop is a reset or a wrap, not a glitch.
+                if v > c.last[d] && over_link(v - c.last[d], c.mbps, t - c.chg[d]) {
+                    self.glitches.push(Glitch {
+                        name: s.name,
+                        dir: d as u8,
+                        delta: v - c.last[d],
+                        elapsed_ns: t - c.chg[d],
+                        link_mbps: c.mbps,
+                    });
+                }
+                c.last[d] = v;
+                c.chg[d] = t;
+            }
         }
         // Forget interfaces that are gone once they outnumber live ones.
         if self.transports.len() > 2 * stats.len() + 64 {
@@ -471,8 +575,28 @@ impl Source for ProcProvider {
             }
         };
         self.malformed += self.parser.parse(&self.buf[..n], include, out) as u64;
-        self.apply_transport(out);
+        self.apply::<false>(out, 0);
         Ok(())
+    }
+    fn stats_at(
+        &mut self,
+        t: i64,
+        include: &[Vec<u8>],
+        out: &mut Vec<InterfaceStat>,
+    ) -> io::Result<()> {
+        let n = match self.fill() {
+            Ok(n) => n,
+            Err(e) => {
+                out.clear();
+                return Err(e);
+            }
+        };
+        self.malformed += self.parser.parse(&self.buf[..n], include, out) as u64;
+        self.apply::<true>(out, t);
+        Ok(())
+    }
+    fn take_glitches(&mut self, dst: &mut Vec<Glitch>) {
+        dst.append(&mut self.glitches);
     }
     fn malformed(&self) -> u64 {
         self.malformed

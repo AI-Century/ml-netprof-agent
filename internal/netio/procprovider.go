@@ -6,6 +6,9 @@
 //
 // O3: each interface's transport is cached while it stays present.
 //
+// O9: with StatsAt, each byte counter is also checked against the link
+// speed read when its interface was found (glitch.go).
+//
 // O2: the file is opened once and re-read with pread into a buffer that is
 // kept between reads and grows when the file outgrows it, and the parse
 // reuses a Parser and the caller's slice, so a read allocates nothing once
@@ -38,6 +41,7 @@ type ProcProvider struct {
 	buf               []byte
 	parser            Parser
 	malformed         atomic.Uint64
+	glitches          []Glitch // found by StatsAt, not yet taken (O9)
 }
 
 // NewProcProvider returns a provider reading <procRoot>/net/dev and
@@ -96,6 +100,10 @@ func (p *ProcProvider) Stats(include []string) ([]InterfaceStat, error) {
 func (p *ProcProvider) StatsInto(include []string, dst []InterfaceStat) ([]InterfaceStat, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	return p.statsLocked(include, dst)
+}
+
+func (p *ProcProvider) statsLocked(include []string, dst []InterfaceStat) ([]InterfaceStat, error) {
 	data, err := p.readLocked()
 	if err != nil {
 		return dst[:0], fmt.Errorf("read net/dev: %w", err)
@@ -116,11 +124,22 @@ func (p *ProcProvider) StatsInto(include []string, dst []InterfaceStat) ([]Inter
 // change while it exists. stats must be the last Parse's output.
 func (p *ProcProvider) applyTransport(stats []InterfaceStat) {
 	for i, e := range p.parser.entries {
-		if e.transport == "" || e.back {
-			e.transport = DetectTransport(p.sysRoot, e.name)
+		if e.transport == 0 || e.back {
+			p.detect(e)
 		}
-		stats[i].Transport = e.transport
+		stats[i].Transport = transportNames[e.transport]
 	}
+}
+
+// detect reads e's transport and, for the glitch check (O9), its link
+// speed; the check starts over.
+func (p *ProcProvider) detect(e *nameEntry) {
+	e.transport = transportCode(DetectTransport(p.sysRoot, e.name))
+	if e.g == nil {
+		e.g = new(glitchState)
+	}
+	e.g.mbps, _ = LinkSpeedMbps(p.sysRoot, e.name)
+	e.g.valid = false
 }
 
 // readLocked returns the whole file, read with pread from offset 0 through

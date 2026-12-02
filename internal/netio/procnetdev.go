@@ -124,11 +124,36 @@ type Parser struct {
 type nameEntry struct {
 	name string
 	seen uint64 // the read (generation) that last kept this name
-	// Transport cache (O3), kept by ProcProvider. transport is "" until
-	// detected; back is true when the interface was missing from the
-	// previous read, so it may be a different device under the same name.
-	transport string
+	// Transport cache (O3), kept by ProcProvider. transport indexes
+	// transportNames and is 0 until detected; back is true when the
+	// interface was missing from the previous read, so it may be a
+	// different device under the same name.
+	transport uint8
 	back      bool
+	// Glitch check (O9), kept by ProcProvider: the link speed read when the
+	// transport was, and the counter state. It is kept apart, and transport
+	// is a byte, so nameEntry stays 40 bytes (a 48-byte allocation, as
+	// before O9) for the transport pass.
+	g *glitchState
+}
+
+// transportNames are DetectTransport's results; index 0 means not detected.
+var transportNames = [...]string{"", "ethernet", "infiniband", "efa", "unknown"}
+
+func transportCode(t string) uint8 {
+	for i := 1; i < len(transportNames); i++ {
+		if transportNames[i] == t {
+			return uint8(i)
+		}
+	}
+	return 4
+}
+
+type glitchState struct {
+	mbps           int64 // 0 if unknown
+	valid          bool  // last and chg hold a reading
+	lastRx, lastTx uint64
+	chgRx, chgTx   int64 // when last* was first seen
 }
 
 // Parse appends the kept interfaces to dst[:0] and returns them, with the

@@ -87,6 +87,9 @@ func main() {
 	if err != nil {
 		log.Fatalf("sampler: %v", err)
 	}
+	if *jsonlPath != "" {
+		smp.EnableGlitchEvents() // glitch lines in the JSONL (O9)
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -177,6 +180,7 @@ func writeJSONL(ctx context.Context, smp *sampler.Sampler, sampled <-chan struct
 		break
 	}
 	w := jsonl.New(f, 1024)
+	w.SetGlitchSource(smp.TakeGlitchEvents)
 	si := replay.StartInfo(smp, sysRoot, "go", Version)
 	si.MonoOrigin, si.WallOrigin = mono, wall.UnixNano()
 	if err := w.Start(si); err != nil {

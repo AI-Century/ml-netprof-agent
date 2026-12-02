@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -81,6 +82,13 @@ type Sampler struct {
 	wallNs     func() int64
 	probe      []netio.InterfaceStat
 	buf        []netio.InterfaceStat // reused per read when src is a netio.StatsIntoer (O2)
+
+	// Counter glitches (O9, glitch.go).
+	gbuf    []netio.Glitch
+	gmu     sync.Mutex
+	gcounts map[string]*[2]uint64
+	gq      []GlitchEvent
+	gqOn    bool
 }
 
 // New builds a Sampler on the system clock. It reads src once to size the
@@ -215,11 +223,18 @@ func (s *Sampler) Run(ctx context.Context) {
 		}
 		k++
 
-		stats, err := s.read()
+		stats, err := s.read(now)
 		end := s.clock.Now()
 		if err != nil {
 			s.readErrors.Add(1)
 			continue
+		}
+		// Glitches are counted and queued before the sample is pushed, so a
+		// writer that sees the sample also sees its glitches.
+		if gs, ok := s.src.(GlitchSource); ok {
+			if s.gbuf = gs.TakeGlitches(s.gbuf[:0]); len(s.gbuf) > 0 {
+				s.recordGlitches(now, s.gbuf)
+			}
 		}
 		if haveLast && now-lastT > s.degradedGap {
 			s.degraded.Add(1)
@@ -231,9 +246,17 @@ func (s *Sampler) Run(ctx context.Context) {
 	}
 }
 
-// read takes one reading from the source, into the sampler's own slice when
-// the source can fill one. Ring.Push copies it, so reusing it is safe.
-func (s *Sampler) read() ([]netio.InterfaceStat, error) {
+// read takes one reading, stamped now, from the source, into the sampler's
+// own slice when the source can fill one. Ring.Push copies it, so reusing it
+// is safe. A GlitchSource also checks the counters against link speed (O9).
+func (s *Sampler) read(now int64) ([]netio.InterfaceStat, error) {
+	if gs, ok := s.src.(GlitchSource); ok {
+		stats, err := gs.StatsAt(now, s.include, s.buf)
+		if cap(stats) > cap(s.buf) {
+			s.buf = stats[:0]
+		}
+		return stats, err
+	}
 	if si, ok := s.src.(netio.StatsIntoer); ok {
 		stats, err := si.StatsInto(s.include, s.buf)
 		if cap(stats) > cap(s.buf) {

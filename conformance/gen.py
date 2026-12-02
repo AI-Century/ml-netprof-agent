@@ -192,7 +192,7 @@ scenario("s06_link_speed", ["S06", "S07", "S08", "S09"],
 # ----------------------------------------------------------- counter values
 
 W32 = 2**32
-scenario("c01_counter_edges", ["C01", "C02", "C03", "C04", "C05", "C06", "C08"],
+scenario("c01_counter_edges", ["C01", "C02", "C03", "C04", "C05", "C06", "C07", "C08"],
          "32-bit wrap, 64-bit wrap, a reset, the Jetson nvethernet 2^32 jump on a 1000 Mbit/s link, an over-speed "
          "jump and a big jump with unknown speed. Every value is written raw.",
          [step(dev(row("eth0", W32 - 96, 10, 0, 0), row("eth1", 2**64 - 16, 1, 2**53 + 1, 0),
@@ -204,6 +204,29 @@ scenario("c01_counter_edges", ["C01", "C02", "C03", "C04", "C05", "C06", "C08"],
                    row("eth5", 10 + 5 * 10**12, 2, 0, 0)),
                {"eth3": {"speed": b"1000\n"}, "eth4": {"speed": b"1000\n"}, "eth5": {"speed": b"-1\n"}})],
          rate_hz=100)
+
+# O9: glitch checks. eth0 (1000 Mbit/s) is a driver that publishes counters
+# every 4th read: +4.5 MB after 40 ms is within 2x line rate (10 MB), so no
+# glitch, though 4.5 MB in one 10 ms period would be. Its tx then jumps 2^32
+# in one period (glitch). eth1 (100 Mbit/s) jumps at step 2, disappears at
+# step 4 and comes back at step 5 with a counter 2^32 higher: back means
+# detected again, so no glitch then, and a jump at step 6 is a glitch again.
+# The ring holds 3 samples and is drained at the end, so glitch lines of
+# overwritten samples come before the first kept sample's rows.
+def _c11(i):
+    b = 1000 + (i // 4) * 4_500_000
+    t = 0 if i < 6 else W32
+    rows = [row("eth0", b, i, t, i)]
+    e1 = {0: 10, 1: 20, 2: 20 + W32, 3: 30 + W32, 5: 40 + 2 * W32, 6: 40 + 3 * W32, 7: 50 + 3 * W32}
+    if i in e1:
+        rows.append(row("eth1", e1[i], i, 0, 0))
+    return step(dev(*rows), {"eth0": {"speed": b"1000\n"}, "eth1": {"speed": b"100\n"}})
+
+
+scenario("c11_glitch_events", ["C07"],
+         "O9: a driver that updates counters in batches (no glitch), 2^32 jumps on rx and tx (glitches), an "
+         "interface that comes back (check starts over) and glitches of samples the writer lost.",
+         [_c11(i) for i in range(9)], rate_hz=100, buffer_seconds=0.03)
 
 scenario("c09_ifaces_come_and_go", ["C09", "C10"],
          "One interface at start, then seven (past the ring's +4 headroom), then two.",

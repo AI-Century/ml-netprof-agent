@@ -97,10 +97,16 @@ that nothing in either implementation "fixes", clamps or loses them, and that
 | C04 | Jetson nvethernet glitch: counter jumps by exactly 2³² between two 10 ms samples on a 1000 Mbit/s link | Written raw; `link_mbps` present so analysis rejects it | conf | CI | now |
 | C05 | Delta faster than link speed that is not a 2³² multiple | Written raw | conf | CI | now |
 | C06 | Link speed unknown or 0 with a big jump | Written raw; no `link_mbps` entry | conf | CI | now |
-| C07 | O9 in the collector: deltas faster than link speed counted per device (`ml_net_counter_glitches_total`, a `glitch` meta line); raw values still written | Counter +1, values unchanged | conf | CI | O9 |
+| C07 | O9 in the collector: deltas faster than link speed counted per device (`ml_net_counter_glitches_total`, a `glitch` meta line); raw values still written | Counter +1, values unchanged; scenarios c01 and c11 | conf | CI | now |
 | C08 | Values above 2⁵³ in `/metrics` (float64) | Same rounding in Go and Rust | conf | CI | now |
 | C09 | Interface appears mid-run (VF, tunnel) beyond the ring's +4 headroom | Rows correct; ring grows once | conf, both | CI | now |
 | C10 | Interface disappears mid-run | Its rows stop; others continue | conf | CI | now |
+| C11 | O9 boundary: exactly 2× line rate is not a glitch, one byte more is; 128-bit products do not overflow; speed unknown, −1 or elapsed 0 means no check | As stated | unit, both | CI | now |
+| C12 | O9: a driver that publishes counters every 4th read; the 4.5 MB batch after 40 ms on 1000 Mbit/s is not a glitch, the same 4.5 MB in 10 ms is | Judged over time since the counter last changed | unit, both; conf c11 | CI | now |
+| C13 | O9: a wrap or reset is not a glitch; the next step is measured from the new value; a tx jump is reported as `tx` | As stated | unit, both | CI | now |
+| C14 | O9: link speed is read when an interface is found; one that comes back starts over with its new speed; a read without a time (the probe) checks nothing | As stated | unit, both; conf c11 | CI | now |
+| C15 | O9: a read with the glitch check allocates nothing once warmed up | 0 allocations | unit, both | CI | now |
+| C16 | O9 sampler: glitches stamped with the sample's time, counted for /metrics, queued for the writer only with JSONL on and at most 4096; glitch lines of lost samples come before the next written sample | As stated | unit, both; conf c11 | CI | now |
 
 ## T. Timing
 

@@ -11,4 +11,6 @@
 {"t":1764700000.010000000,"mono_ns":1010000000,"src":"net","dev":"eth3","rx_bytes":4295968496,"tx_bytes":0,"rx_packets":2,"tx_packets":0}
 {"t":1764700000.010000000,"mono_ns":1010000000,"src":"net","dev":"eth4","rx_bytes":3000001000,"tx_bytes":0,"rx_packets":2,"tx_packets":0}
 {"t":1764700000.010000000,"mono_ns":1010000000,"src":"net","dev":"eth5","rx_bytes":5000000000010,"tx_bytes":0,"rx_packets":2,"tx_packets":0}
+{"t":1764700000.010000000,"mono_ns":1010000000,"src":"meta","event":"glitch","dev":"eth3","dir":"rx","delta":4294968496,"elapsed_ns":10000000,"link_mbps":1000}
+{"t":1764700000.010000000,"mono_ns":1010000000,"src":"meta","event":"glitch","dev":"eth4","dir":"rx","delta":3000000000,"elapsed_ns":10000000,"link_mbps":1000}
 {"t":1764700000.010000000,"src":"meta","event":"end","samples":2,"missed_deadlines":0,"read_errors":0,"malformed_lines":0,"degraded_gaps":0,"lost_samples":0}

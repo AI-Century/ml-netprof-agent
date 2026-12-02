@@ -1,0 +1,19 @@
+{
+ "description": "O9: a driver that updates counters in batches (no glitch), 2^32 jumps on rx and tx (glitches), an interface that comes back (check starts over) and glitches of samples the writer lost.",
+ "tests": [
+  "C07"
+ ],
+ "rate_hz": 100,
+ "buffer_seconds": 0.03,
+ "steps": [
+  "s0",
+  "s1",
+  "s2",
+  "s3",
+  "s4",
+  "s5",
+  "s6",
+  "s7",
+  "s8"
+ ]
+}
