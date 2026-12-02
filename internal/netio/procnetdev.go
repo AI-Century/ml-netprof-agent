@@ -123,31 +123,24 @@ type Parser struct {
 
 type nameEntry struct {
 	name string
-	seen uint64 // the read (generation) that last kept this name
-	// Transport cache (O3), kept by ProcProvider. transport indexes
-	// transportNames and is 0 until detected; back is true when the
-	// interface was missing from the previous read, so it may be a
-	// different device under the same name.
-	transport uint8
-	back      bool
+	// seen is the read (generation) that last kept this name, with
+	// seenBack set when the interface was missing from the read before
+	// that, so it may be a different device under the same name. The flag
+	// shares the word so nameEntry stays 48 bytes with g added (O9).
+	seen uint64
+	// Transport cache (O3), kept by ProcProvider; "" until detected.
+	transport string
 	// Glitch check (O9), kept by ProcProvider: the link speed read when the
-	// transport was, and the counter state. It is kept apart, and transport
-	// is a byte, so nameEntry stays 40 bytes (a 48-byte allocation, as
-	// before O9) for the transport pass.
+	// transport was, and the counter state, kept apart so the transport
+	// pass reads only the fields above.
 	g *glitchState
 }
 
-// transportNames are DetectTransport's results; index 0 means not detected.
-var transportNames = [...]string{"", "ethernet", "infiniband", "efa", "unknown"}
+// seenBack marks a name that came back after missing from a read. A
+// generation never reaches it.
+const seenBack = 1 << 63
 
-func transportCode(t string) uint8 {
-	for i := 1; i < len(transportNames); i++ {
-		if transportNames[i] == t {
-			return uint8(i)
-		}
-	}
-	return 4
-}
+func (e *nameEntry) back() bool { return e.seen&seenBack != 0 }
 
 type glitchState struct {
 	mbps           int64 // 0 if unknown
@@ -201,12 +194,15 @@ func (p *Parser) Parse(data []byte, include []string, dst []InterfaceStat) ([]In
 			e = &nameEntry{name: string(name)}
 			p.names[e.name] = e
 		}
-		if e.seen == p.gen {
+		if e.seen&^seenBack == p.gen {
 			malformed++ // the same name twice in one read: the first wins (rule 9)
 			continue
 		}
-		e.back = e.seen != p.gen-1
-		e.seen = p.gen
+		if e.seen&^seenBack == p.gen-1 {
+			e.seen = p.gen
+		} else {
+			e.seen = p.gen | seenBack
+		}
 		p.entries = append(p.entries, e)
 		out = append(out, InterfaceStat{Name: e.name, RxBytes: rxB, RxPackets: rxP, TxBytes: txB, TxPackets: txP})
 	}
@@ -215,7 +211,7 @@ func (p *Parser) Parse(data []byte, include []string, dst []InterfaceStat) ([]In
 	// bounded by roughly the number of interfaces that exist.
 	if len(p.names) > 2*len(out)+64 {
 		for k, e := range p.names {
-			if e.seen != p.gen {
+			if e.seen&^seenBack != p.gen {
 				delete(p.names, k)
 			}
 		}

@@ -124,17 +124,17 @@ func (p *ProcProvider) statsLocked(include []string, dst []InterfaceStat) ([]Int
 // change while it exists. stats must be the last Parse's output.
 func (p *ProcProvider) applyTransport(stats []InterfaceStat) {
 	for i, e := range p.parser.entries {
-		if e.transport == 0 || e.back {
+		if e.transport == "" || e.back() {
 			p.detect(e)
 		}
-		stats[i].Transport = transportNames[e.transport]
+		stats[i].Transport = e.transport
 	}
 }
 
 // detect reads e's transport and, for the glitch check (O9), its link
 // speed; the check starts over.
 func (p *ProcProvider) detect(e *nameEntry) {
-	e.transport = transportCode(DetectTransport(p.sysRoot, e.name))
+	e.transport = DetectTransport(p.sysRoot, e.name)
 	if e.g == nil {
 		e.g = new(glitchState)
 	}
