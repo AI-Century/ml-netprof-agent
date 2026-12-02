@@ -181,6 +181,26 @@ NVML yet, so these are Rust-only for now.
 | G04 | Real RTX 2060 | Values match `nvidia-smi` within its update period | rust | homelab | later |
 | G05 | H100 SXM, 18 NVLink links | All 18 present (O6) | rust | H100 | later |
 
+## D. GPU links and PCIe via DCGM (Go)
+
+The Go agent's NVLink and PCIe collectors (build tag `nvlink`, cgo) read DCGM
+through a small interface, so they are tested with a fake source and need no
+GPU. go-dcgm loads `libdcgm` at run time, so the tests build and run on any
+Linux host with a C compiler.
+
+| ID | Case | Expected | Where | Runs on | When |
+|---|---|---|---|---|---|
+| D01 | Latest NVLink values for 2 GPUs | One series per GPU, link and direction, from one latest-value call (the original read DCGM's whole sample buffer and kept the newest per field in a map) | go (`TestD01…`) | CI | O5 |
+| D02 | A value with an error status, or DCGM's blank / not-found / not-supported / not-permitted sentinels | Skipped (the original exported the sentinel as bandwidth) | go (`TestD02…`) | CI | O5 |
+| D03 | A field the collector didn't ask for, or a string field | Ignored | go (`TestD03…`) | CI | O5 |
+| D04 | DCGM call fails | Nothing emitted for that scrape, no crash | go (`TestD04…`) | CI | O5 |
+| D05 | No NVLink (field group refused) or no GPUs | No series, no crash; DCGM stays open for PCIe | go (`TestD05…`) | CI | O5 |
+| D06 | PCIe TX/RX as integer and as double | Both reported | go (`TestD06…`) | CI | O5 |
+| D07 | GPU and link index labels | Precomputed strings, the same as `strconv` gives | go (`TestD07…`) | CI | O5 |
+| D08 | Reading one value | No allocation (the value struct is over 4 KB; it is read through a pointer) | go (`TestD08…`) | CI | O5 |
+| D09 | `nvlink.watch_interval_ms` | Default 1000; below 100 refused at load; DCGM watches at that interval (the original left DCGM's 30 s default) | go (config test) | CI | O5 |
+| D10 | Real H100 / A100 under NCCL traffic | Values match `dcgmi dmon` within one watch interval | go | H100 | later |
+
 ## I. InfiniBand sysfs
 
 The Go agent has an InfiniBand collector (build tag `infiniband`). The Rust IB
@@ -219,6 +239,7 @@ report lines them up.
 | B05 | `Tick/{small,large}`, `Stats/{small,large}` | One full sample (read + parse + transport + push), and read + parse + transport alone | ns/op, allocs/op |
 | B06 | `Encode` | JSONL encode of one sample | ns/op, allocs/op |
 | B07 | `IBCollect` | InfiniBand collect over the fake sysfs (Go, `-tags infiniband`) | ns/op, allocs/op |
+| B09 | `NVLinkCollect`, `PCIeCollect` | One scrape of 8 GPUs (all NVLink fields; both PCIe fields) from a fake DCGM source, so the agent's own cost (Go, `-tags nvlink`, cgo) | ns/op, allocs/op |
 | B08 | `Stats/{small,large}` on the original agent | gopsutil's read path at `bench/upstream/REF`, built in a worktree, for reference | ns/op, allocs/op |
 
 `bench/micro.sh` runs them all. In CI (`.github/workflows/bench.yml`) it runs
@@ -233,6 +254,17 @@ A language whose code and benchmark fixtures are byte-identical to the base
 is shown but not gated: with nothing changed, any difference is runner noise
 (a local run on a busy machine showed Rust `Read/large` 26 % "slower" on
 identical Rust code).
+
+Overhead at a fixed rate: `bench/overhead.py` runs the PR's and the base's
+Go and Rust binaries at 100 Hz (JSONL on, HTTP off) for a 20 s window after
+3 s of start-up, 5 rounds interleaved, and reports each one's CPU % (on-CPU
+time of all threads over the window) and RSS. It also counts the samples
+written, so a drop in CPU from missed samples can't pass as an improvement.
+A PR whose CPU or RSS is more than 5 % above the base with p < 0.05 is flagged
+on the Summary page. The flag is a warning, not a gate: an optimization should
+lower per-read latency without raising overhead, and one that raises it has to
+say why. The same CPU and RSS numbers come from the homelab run, and
+`bench/homelab/steptime.py` adds the cost to a workload's step time.
 
 ## Hardware runs (homelab and H100)
 

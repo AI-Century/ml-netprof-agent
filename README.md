@@ -22,10 +22,13 @@ default) set the time resolution. The fork reads them on its own clock instead (
   samples are counted in `ml_sampler_degraded_gaps_total`.
 
 Set the rate with `sampler.rate_hz` in the config (default 100, range up to 10000) or `-rate-hz`.
-InfiniBand, NVLink and PCIe collectors still read on scrape for now.
+InfiniBand, NVLink and PCIe collectors still read on scrape for now. NVLink and PCIe ask DCGM for
+the latest value of each field, and DCGM refreshes them every `nvlink.watch_interval_ms` (default
+1000; DCGM's own default is 30 s).
 
 Tests run without NICs, HCAs or GPUs: `make test` (fake clock and sources, recorded `/proc/net/dev`
-snapshots) and `make test-linux-ib` (fake IB sysfs). CI runs both on linux/amd64 and linux/arm64 and
+snapshots), `make test-linux-ib` (fake IB sysfs) and `make test-nvlink` (fake DCGM source; needs cgo
+but not DCGM, which go-dcgm loads at run time). CI runs all three on linux/amd64 and linux/arm64 and
 builds the no-cgo binaries for both.
 
 ## JSONL output, roots and replay (AI-Century fork)

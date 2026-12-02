@@ -3,7 +3,6 @@
 package collector
 
 import (
-	"fmt"
 	"log"
 	"time"
 
@@ -66,22 +65,38 @@ func init() {
 }
 
 // NVLinkCollector collects per-GPU per-link NVLink bandwidth via DCGM.
-// NewNVLinkCollector returns nil if the GPU has no NVLink (e.g. PCIe A100).
 // Metrics are Gauges (current KB/s) — DCGM bandwidth fields are rates, not
 // cumulative counters. Requires CGO_ENABLED=1 and libdcgm.so.4 at runtime.
+//
+// Since O5 each scrape asks DCGM for the latest value of each field on each
+// GPU in one call, and DCGM refreshes the fields at an explicit interval
+// (nvlink.watch_interval_ms, default 1 s) keeping only the newest samples.
+// Before, each scrape pulled DCGM's sample buffer with GetValuesSince and
+// deduplicated it in a new map, and the fields were refreshed at the
+// library's default of every 30 s.
 type NVLinkCollector struct {
-	cleanup    func()
-	gpuGroup   dcgm.GroupHandle
-	fieldGroup dcgm.FieldHandle
-	bwDesc     *prometheus.Desc
+	cleanup  func()
+	src      dcgmSource
+	entities []dcgm.GroupEntityPair
+	bwDesc   *prometheus.Desc
 }
 
-// NewNVLinkCollector initialises DCGM and registers NVLink bandwidth watches.
-// If DCGM init fails the agent exits loudly — missing DCGM means the binary
-// variant was wrong for this node.
+func newNVLinkDesc() *prometheus.Desc {
+	return prometheus.NewDesc(
+		"ml_nvlink_bandwidth_kbps",
+		"Current NVLink bandwidth in KB/s per GPU per link (DCGM rate metric).",
+		[]string{"gpu_index", "link_index", "direction"}, nil,
+	)
+}
+
+// NewNVLinkCollector initialises DCGM and registers NVLink bandwidth watches
+// refreshed every watchInterval (DefaultDCGMWatchInterval if zero). If DCGM
+// init fails the agent exits loudly — missing DCGM means the binary variant
+// was wrong for this node. A GPU without NVLink gives a collector that
+// emits nothing.
 //
 // hostengine: empty → embedded mode; "host:port" → standalone TCP connection.
-func NewNVLinkCollector(hostengine string) *NVLinkCollector {
+func NewNVLinkCollector(hostengine string, watchInterval time.Duration) *NVLinkCollector {
 	var (
 		cleanup func()
 		err     error
@@ -95,39 +110,29 @@ func NewNVLinkCollector(hostengine string) *NVLinkCollector {
 	if err != nil {
 		log.Fatalf("nvlink: DCGM init failed: %v; is dcgm-hostengine running?", err)
 	}
+	if watchInterval <= 0 {
+		watchInterval = DefaultDCGMWatchInterval
+	}
 
-	fieldGroup, err := dcgm.FieldGroupCreate("ml_nvlink_bw", nvlinkAllFields)
-	if err != nil {
+	if _, err := watchFields("ml_nvlink_bw", nvlinkAllFields, watchInterval); err != nil {
 		// Do NOT call cleanup() — the DCGM session must stay alive for PCIeCollector.
-		// Return a no-op collector that holds cleanup so it runs on agent shutdown.
-		log.Printf("nvlink: FieldGroupCreate failed: %v — NVLink not available on this GPU, skipping NVLink metrics", err)
-		return &NVLinkCollector{
-			cleanup: cleanup,
-			bwDesc: prometheus.NewDesc(
-				"ml_nvlink_bandwidth_kbps",
-				"Current NVLink bandwidth in KB/s per GPU per link (DCGM rate metric).",
-				[]string{"gpu_index", "link_index", "direction"}, nil,
-			),
-		}
+		// Keep a collector that holds cleanup so it runs on agent shutdown.
+		log.Printf("nvlink: watching NVLink fields failed: %v — NVLink not available on this GPU, skipping NVLink metrics", err)
+		return &NVLinkCollector{cleanup: cleanup, bwDesc: newNVLinkDesc()}
 	}
-
-	gpuGroup := dcgm.GroupAllGPUs()
-
-	if err := dcgm.WatchFieldsWithGroup(fieldGroup, gpuGroup); err != nil {
+	entities, err := gpuEntities()
+	if err != nil {
 		cleanup()
-		log.Fatalf("nvlink: WatchFieldsWithGroup failed: %v", err)
+		log.Fatalf("nvlink: listing GPUs failed: %v", err)
 	}
+	c := newNVLinkCollector(dcgmLive{}, entities)
+	c.cleanup = cleanup
+	return c
+}
 
-	return &NVLinkCollector{
-		cleanup:    cleanup,
-		gpuGroup:   gpuGroup,
-		fieldGroup: fieldGroup,
-		bwDesc: prometheus.NewDesc(
-			"ml_nvlink_bandwidth_kbps",
-			"Current NVLink bandwidth in KB/s per GPU per link (DCGM rate metric).",
-			[]string{"gpu_index", "link_index", "direction"}, nil,
-		),
-	}
+// newNVLinkCollector builds a collector over src without touching DCGM.
+func newNVLinkCollector(src dcgmSource, entities []dcgm.GroupEntityPair) *NVLinkCollector {
+	return &NVLinkCollector{src: src, entities: entities, bwDesc: newNVLinkDesc()}
 }
 
 // Close releases the DCGM connection. Defer this in main() after construction.
@@ -144,39 +149,26 @@ func (c *NVLinkCollector) Describe(ch chan<- *prometheus.Desc) {
 }
 
 func (c *NVLinkCollector) Collect(ch chan<- prometheus.Metric) {
-	// time.Time{} requests all samples in DCGM's buffer; we then keep only
-	// the latest per (EntityID, FieldID) to emit a single current value.
-	values, _, err := dcgm.GetValuesSince(c.gpuGroup, c.fieldGroup, time.Time{})
+	if c.src == nil || len(c.entities) == 0 {
+		return
+	}
+	values, err := c.src.Latest(c.entities, nvlinkAllFields)
 	if err != nil {
 		return
 	}
-
-	type valueKey struct {
-		entityID uint
-		fieldID  dcgm.Short
-	}
-	latest := make(map[valueKey]dcgm.FieldValue_v2, len(values))
-	for _, v := range values {
-		if v.Status != 0 {
+	for i := range values {
+		v := &values[i]
+		meta, ok := nvlinkFieldMeta[v.FieldID]
+		if !ok {
 			continue
 		}
-		k := valueKey{v.EntityID, v.FieldID}
-		if existing, ok := latest[k]; !ok || v.TS > existing.TS {
-			latest[k] = v
-		}
-	}
-
-	for k, v := range latest {
-		meta, ok := nvlinkFieldMeta[k.fieldID]
+		n, ok := dcgmNumber(v)
 		if !ok {
 			continue
 		}
 		ch <- prometheus.MustNewConstMetric(
-			c.bwDesc, prometheus.GaugeValue,
-			float64(v.Int64()),
-			fmt.Sprintf("%d", k.entityID),
-			fmt.Sprintf("%d", meta.linkIdx),
-			meta.direction,
+			c.bwDesc, prometheus.GaugeValue, n,
+			idLabel(v.EntityID), idLabels[meta.linkIdx], meta.direction,
 		)
 	}
 }

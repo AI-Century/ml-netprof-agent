@@ -31,10 +31,11 @@ SLOWER = 0.10
 ALPHA = 0.05
 NOTE = ("CI runner timings are a regression check only and are not citable. "
         "The paper's numbers come from the homelab benchmark (P4); see bench/homelab/README.md.")
-ORDER = ["Read", "Parse", "Transport", "Stats", "RingPush", "Tick", "Encode", "IBCollect"]
+ORDER = ["Read", "Parse", "Transport", "Stats", "RingPush", "Tick", "Encode", "IBCollect", "NVLinkCollect", "PCIeCollect"]
 WHAT = {"Read": "B01 read /proc/net/dev", "Parse": "B02 parse", "Transport": "B03 transport detection",
         "Stats": "read + parse + transport", "RingPush": "B04 ring push", "Tick": "B05 full tick",
-        "Encode": "B06 JSONL encode", "IBCollect": "B07 InfiniBand scrape"}
+        "Encode": "B06 JSONL encode", "IBCollect": "B07 InfiniBand scrape",
+        "NVLinkCollect": "B09 NVLink scrape (8 GPUs, fake DCGM)", "PCIeCollect": "B09 PCIe scrape (8 GPUs, fake DCGM)"}
 
 
 def parse_go(path):
