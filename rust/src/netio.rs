@@ -124,23 +124,37 @@ fn trim_space(mut b: &[u8]) -> &[u8] {
 
 /// Parses one data line (without its '\n') into the name and the four
 /// counters we keep: rx bytes, rx packets, tx bytes, tx packets.
+///
+/// One pass over the fields: each must be a decimal u64 (the first 16 are
+/// checked, the rest ignored). Up to 19 digits cannot overflow, so only
+/// longer fields pay for checked arithmetic.
 pub fn parse_line(line: &[u8]) -> Option<(Name, [u64; 4])> {
     let colon = line.iter().rposition(|&c| c == b':')?;
     let name = Name::new(trim_space(&line[..colon]))?;
     let mut vals = [0u64; FIELDS];
-    let mut n = 0;
-    for field in line[colon + 1..]
-        .split(|&c| is_space(c))
-        .filter(|f| !f.is_empty())
-    {
-        if n == FIELDS {
-            break;
+    let mut i = colon + 1;
+    for val in vals.iter_mut() {
+        while i < line.len() && is_space(line[i]) {
+            i += 1;
         }
-        vals[n] = parse_u64(field)?;
-        n += 1;
-    }
-    if n < FIELDS {
-        return None;
+        if i == line.len() {
+            return None;
+        }
+        let start = i;
+        let mut v: u64 = 0;
+        while i < line.len() && !is_space(line[i]) {
+            let d = line[i].wrapping_sub(b'0');
+            if d > 9 {
+                return None;
+            }
+            v = if i - start < 19 {
+                v * 10 + u64::from(d)
+            } else {
+                v.checked_mul(10)?.checked_add(u64::from(d))?
+            };
+            i += 1;
+        }
+        *val = v;
     }
     Some((name, [vals[0], vals[1], vals[8], vals[9]]))
 }

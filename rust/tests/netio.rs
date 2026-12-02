@@ -58,7 +58,17 @@ fn p08_short_line_rejected_not_panicking() {
 
 #[test]
 fn p09_numbers() {
-    for bad_field in ["-5", "+5", "0x10", "1_000", "1e3", "18446744073709551616"] {
+    for bad_field in [
+        "-5",
+        "+5",
+        "0x10",
+        "1_000",
+        "1e3",
+        "18446744073709551616",
+        "99999999999999999999",
+        "184467440737095516150",
+        "1:",
+    ] {
         let (v, bad) = parse(
             &format!("eth0: {bad_field} 2 0 0 0 0 0 0 3 4 0 0 0 0 0 0\n"),
             &[],
@@ -70,6 +80,12 @@ fn p09_numbers() {
         &[],
     );
     assert_eq!((v[0].rx_bytes, v[0].rx_packets), (u64::MAX, 123));
+    // Long runs of leading zeros take the checked path and still parse.
+    let (v, _) = parse(
+        "eth0: 0000000000000000000000042 00000000000000000001 0 0 0 0 0 0 3 4 0 0 0 0 0 0\n",
+        &[],
+    );
+    assert_eq!((v[0].rx_bytes, v[0].rx_packets), (42, 1));
 }
 
 #[test]
