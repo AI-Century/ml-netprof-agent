@@ -8,9 +8,9 @@ import (
 	"log"
 	"net/http"
 
-	"github.com/Yayka/ml-infra-profiler/agent/internal/collector"
-	"github.com/Yayka/ml-infra-profiler/agent/internal/config"
-	"github.com/Yayka/ml-infra-profiler/agent/internal/netio"
+	"github.com/AI-Century/ml-netprof-agent/internal/collector"
+	"github.com/AI-Century/ml-netprof-agent/internal/config"
+	"github.com/AI-Century/ml-netprof-agent/internal/netio"
 	"github.com/prometheus/client_golang/prometheus"
 	promcollectors "github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
