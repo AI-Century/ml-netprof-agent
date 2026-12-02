@@ -6,3 +6,4 @@ configs/*.prod.yaml
 
 # Python bytecode from the conformance scripts
 __pycache__/
+rust/target/
