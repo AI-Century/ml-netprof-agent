@@ -175,7 +175,11 @@ expected counts are computed by hand in `scenario.json`.
 | K04 | Empty file; only `sampler:` set | Defaults fill the rest | conf | CI | now |
 | K05 | Unknown keys | Ignored by both | conf | CI | now |
 | K06 | `-rate-hz` flag overrides the file | Flag wins | conf | CI | now |
-| K07 | Quoted number (`rate_hz: "100"`) | Today Go (viper, weakly typed) accepts and Rust rejects; documented gap until O11 replaces viper | conf (expected divergence) | CI | O11 |
+| K07 | Quoted number (`rate_hz: "100"`) | Startup error in both. Before O11 the Go agent's viper accepted it | conf | CI | now |
+| K08 | macOS counters from `netstat -ibdnW` (O11, no gopsutil): the `<Link#N>` line per interface, blank Address, `*` on a down interface, `-` counters, values up to 2⁶⁴−1, bad lines counted | As stated | go (`TestK08…`, runs on Linux) | CI | now |
+| K09 | A section that is present but empty (`sampler:`) | Its defaults stay | conf, go | CI | now |
+| K10 | Keys in another case (`Sampler: Rate_Hz:`) | Ignored as unknown keys in both. Before O11 viper matched them case-insensitively | conf, go | CI | now |
+| K11 | A value of the wrong type (a list, a mapping, `1.5` for an integer) | Startup error | conf, go | CI | now |
 
 ## G. GPU via NVML (Rust)
 

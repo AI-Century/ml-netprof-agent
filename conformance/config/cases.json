@@ -14,5 +14,8 @@
  {"id": "K05", "file": "unknown_keys.yaml", "ok": true},
  {"id": "K06", "file": "rate_zero.yaml", "args": ["-rate-hz", "50"], "ok": true},
  {"id": "K06", "file": "rate_too_high.yaml", "args": ["-rate-hz", "100"], "ok": true},
- {"id": "K07", "file": "quoted_rate.yaml", "ok": true, "divergence": true}
+ {"id": "K07", "file": "quoted_rate.yaml", "ok": false},
+ {"id": "K09", "file": "section_empty.yaml", "ok": true},
+ {"id": "K10", "file": "key_case.yaml", "ok": true},
+ {"id": "K11", "file": "rate_list.yaml", "ok": false}
 ]

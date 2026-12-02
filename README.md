@@ -50,6 +50,10 @@ builds for 3 s on each (`make smoke BIN=...` does the same by hand).
 - A byte counter that grows faster than twice its link speed (the Jetson nvethernet 2³² jump, for one)
   is counted in `ml_net_counter_glitches_total` and gets a `glitch` line in the JSONL, next to the raw
   value, which is still written as read (O9; [CONTRACT §5](docs/CONTRACT.md)).
+- The config file is read with `gopkg.in/yaml.v3` rather than viper, and macOS counters come from
+  `netstat -ibdnW` rather than gopsutil (O11). Keys are matched exactly and a quoted number is an
+  error, as in the Rust collector. The Makefile's builds are stripped (`-trimpath -ldflags="-s -w"`);
+  set `GO_BUILD_FLAGS=` for a debug build.
 - `-replay DIR` runs the whole pipeline over a recorded scenario on a fake clock; the conformance suite
   uses it to hold this agent and the Rust collector to the same output, byte for byte.
 

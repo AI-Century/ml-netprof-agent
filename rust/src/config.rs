@@ -45,8 +45,8 @@ impl Default for SamplerCfg {
 }
 
 /// Reads and parses path. An empty file gives the defaults. Unknown keys are
-/// ignored. Numbers must be YAML numbers (a quoted "100" is an error; the Go
-/// agent's viper accepts it, a known gap until O11).
+/// ignored and keys are matched exactly. Numbers must be YAML numbers (a
+/// quoted "100" is an error), as in the Go agent since O11 (TESTING K07).
 pub fn load(path: &str) -> Result<File, String> {
     let raw = std::fs::read_to_string(path).map_err(|e| format!("read config {path:?}: {e}"))?;
     if raw.trim().is_empty() {

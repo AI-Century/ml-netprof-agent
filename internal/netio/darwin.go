@@ -4,13 +4,14 @@ package netio
 
 import (
 	"fmt"
-
-	gopsnet "github.com/shirou/gopsutil/v3/net"
+	"os/exec"
 )
 
-// darwinProvider uses gopsutil to get per-interface byte/packet counters.
-// Transport type is inferred from interface name patterns since macOS does
-// not expose sysfs.
+// darwinProvider reads per-interface byte and packet counters from
+// `netstat -ibdnW` (O11: no longer through gopsutil, which ran the same
+// command). Transport type is inferred from interface name patterns since
+// macOS does not expose sysfs. macOS is for local development; it runs a
+// process per read, so keep the rate low there.
 type darwinProvider struct{}
 
 // NewProvider returns the macOS implementation of NetworkStatsProvider.
@@ -20,27 +21,13 @@ func NewProvider() NetworkStatsProvider {
 }
 
 func (p *darwinProvider) Stats(include []string) ([]InterfaceStat, error) {
-	counters, err := gopsnet.IOCounters(true) // true = per-interface
+	out, err := exec.Command("netstat", "-ibdnW").Output()
 	if err != nil {
-		return nil, fmt.Errorf("get interface counters: %w", err)
+		return nil, fmt.Errorf("get interface counters: netstat: %w", err)
 	}
-
-	var stats []InterfaceStat
-	for _, c := range counters {
-		if c.Name == "lo0" || c.Name == "lo" {
-			continue
-		}
-		if len(include) > 0 && !hasPrefix(c.Name, include) {
-			continue
-		}
-		stats = append(stats, InterfaceStat{
-			Name:      c.Name,
-			Transport: detectTransport(c.Name),
-			RxBytes:   c.BytesRecv,
-			TxBytes:   c.BytesSent,
-			RxPackets: c.PacketsRecv,
-			TxPackets: c.PacketsSent,
-		})
+	stats, _ := ParseNetstat(out, include)
+	for i := range stats {
+		stats[i].Transport = detectTransport(stats[i].Name)
 	}
 	return stats, nil
 }

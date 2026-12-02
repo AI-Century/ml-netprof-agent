@@ -29,8 +29,6 @@ Flags are the Go agent's: `-config`, `-rate-hz`, `-proc-root`, `-sys-root`, `-js
 - **DCGM** (NVLink, PCIe) and **InfiniBand** (`/sys/class/infiniband` port counters). These stay in the Go
   agent until the NIC path has been through the optimization rounds.
 - **The Go runtime series** (`go_*`) on `/metrics`, which have no Rust equivalent.
-- **Quoted numbers in the config** (`rate_hz: "100"`): the Go agent accepts them through viper, this
-  collector rejects them. Recorded as test K07, an expected divergence until O11.
 
 ## Build and test
 
