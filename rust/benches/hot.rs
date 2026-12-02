@@ -6,7 +6,7 @@
 
 use criterion::{BenchmarkId, Criterion, Throughput};
 use netprof::jsonl::push_sample;
-use netprof::netio::{InterfaceStat, Parser, ProcProvider, Source, detect_transport};
+use netprof::netio::{InterfaceStat, Parser, ProcProvider, Source};
 use netprof::ring::{Ring, Sample};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
@@ -88,15 +88,16 @@ fn cases() -> Vec<Case> {
             }),
         ));
 
-        let mut st = stats_of(size);
-        let sys = fixtures().join(size).join("sys");
+        // B03: setting every interface's transport for one read (O3: from
+        // the cache once each interface has been seen).
+        let mut p = provider(size);
+        let mut st = Vec::new();
+        p.stats(&[], &mut st).expect("fixture");
         v.push((
             "Transport",
             size,
             Box::new(move || {
-                for s in st.iter_mut() {
-                    s.transport = detect_transport(&sys, &s.name);
-                }
+                p.apply_transport(&mut st);
                 black_box(&st);
             }),
         ));

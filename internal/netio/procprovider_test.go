@@ -144,3 +144,89 @@ func TestP20ReadParseZeroAlloc(t *testing.T) {
 		t.Fatalf("read + parse allocates %v times per read", n)
 	}
 }
+
+func setIB(t *testing.T, sys, name string, on bool) {
+	t.Helper()
+	d := filepath.Join(sys, "class", "net", name, "device", "infiniband")
+	if on {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	} else if err := os.RemoveAll(d); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func transportOf(t *testing.T, p *ProcProvider, name string) string {
+	t.Helper()
+	stats, err := p.Stats(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range stats {
+		if s.Name == name {
+			return s.Transport
+		}
+	}
+	return "(absent)"
+}
+
+// S11 (O3): transport is detected once per interface and kept while it is
+// present; an interface that disappears and comes back is detected again.
+// A failed read in between does not count as the interface going away.
+func TestS11TransportCache(t *testing.T) {
+	root := t.TempDir()
+	proc, sys := filepath.Join(root, "proc"), filepath.Join(root, "sys")
+	both := hdr + line("eth0", "1", "1", "1", "1") + line("eth2", "1", "1", "1", "1")
+	one := hdr + line("eth0", "1", "1", "1", "1")
+	p := NewProcProvider(proc, sys)
+
+	writeProc(t, proc, both)
+	setIB(t, sys, "eth2", true)
+	if got := transportOf(t, p, "eth2"); got != "infiniband" {
+		t.Fatalf("first read: %s", got)
+	}
+	setIB(t, sys, "eth2", false)
+	if got := transportOf(t, p, "eth2"); got != "infiniband" {
+		t.Fatalf("still present, so cached: got %s", got)
+	}
+	// A failed read (replay points at a step with no file, like P14).
+	p.SetRoots(filepath.Join(root, "nowhere"), sys)
+	if _, err := p.Stats(nil); err == nil {
+		t.Fatal("read of a missing file succeeded")
+	}
+	p.SetRoots(proc, sys)
+	if got := transportOf(t, p, "eth2"); got != "infiniband" {
+		t.Fatalf("a failed read is not a disappearance: got %s", got)
+	}
+	writeProc(t, proc, one)
+	if got := transportOf(t, p, "eth2"); got != "(absent)" {
+		t.Fatalf("gone: got %s", got)
+	}
+	writeProc(t, proc, both)
+	if got := transportOf(t, p, "eth2"); got != "ethernet" {
+		t.Fatalf("back with another device, detected again: got %s", got)
+	}
+}
+
+// O3: with every transport cached, a full read allocates nothing.
+func TestS12StatsZeroAlloc(t *testing.T) {
+	root := t.TempDir()
+	proc := filepath.Join(root, "proc")
+	writeProc(t, proc, manyLines(1000, 1))
+	p := NewProcProvider(proc, filepath.Join(root, "sys"))
+	var dst []InterfaceStat
+	step := func() {
+		var err error
+		if dst, err = p.StatsInto(nil, dst); err != nil {
+			t.Fatal(err)
+		}
+	}
+	step()
+	if n := testing.AllocsPerRun(50, step); n != 0 {
+		t.Fatalf("a read allocates %v times", n)
+	}
+	if dst[0].Transport != "unknown" || len(dst) != 1000 {
+		t.Fatalf("got %d interfaces, first transport %q", len(dst), dst[0].Transport)
+	}
+}

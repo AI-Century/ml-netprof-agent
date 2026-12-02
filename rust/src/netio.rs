@@ -1,7 +1,7 @@
 //! /proc/net/dev parsing and /sys metadata (docs/CONTRACT.md §1, §2).
 //! Ports internal/netio/procnetdev.go, sysfs.go and procprovider.go.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::fs::File;
 use std::hash::{BuildHasherDefault, Hasher};
@@ -330,6 +330,8 @@ pub const PROC_BUF_INITIAL: usize = 4096;
 
 /// Reads <proc_root>/net/dev and detects transport under <sys_root>.
 ///
+/// O3: each interface's transport is cached while it stays present.
+///
 /// O2: the file is opened once and re-read with pread from offset 0 into a
 /// buffer kept between reads, which grows when the file outgrows it; the
 /// parse reuses a [`Parser`] and the caller's Vec, so a read allocates
@@ -343,6 +345,15 @@ pub struct ProcProvider {
     buf_initial: usize,
     parser: Parser,
     malformed: u64,
+    transports: HashMap<Name, Cached, BuildHasherDefault<NameHasher>>,
+    reads: u64,
+}
+
+/// A cached transport (O3) and the read that last saw its interface.
+#[derive(Clone, Copy)]
+struct Cached {
+    transport: Transport,
+    seen: u64,
 }
 
 impl ProcProvider {
@@ -366,11 +377,14 @@ impl ProcProvider {
             buf_initial: initial.max(1),
             parser: Parser::default(),
             malformed: 0,
+            transports: HashMap::default(),
+            reads: 0,
         }
     }
     /// Points the provider at another tree. The file is reopened on the
     /// next read even if the roots are unchanged, so a replaced file is
-    /// never read through a stale descriptor.
+    /// never read through a stale descriptor. Cached transports are kept:
+    /// replay steps are snapshots of one host.
     pub fn set_roots(&mut self, proc_root: PathBuf, sys_root: PathBuf) {
         self.path = proc_root.join("net").join("dev");
         self.proc_root = proc_root;
@@ -389,6 +403,32 @@ impl ProcProvider {
     pub fn read(&mut self) -> io::Result<&[u8]> {
         let n = self.fill()?;
         Ok(&self.buf[..n])
+    }
+
+    /// Sets each interface's transport from the cache (O3), for the
+    /// interfaces of one successful read. It is detected when an interface
+    /// is first seen and again when it comes back after missing from a read,
+    /// since the name may then belong to another device (S11); while it
+    /// stays present it is not read again.
+    pub fn apply_transport(&mut self, stats: &mut [InterfaceStat]) {
+        self.reads += 1;
+        let now = self.reads;
+        for s in stats.iter_mut() {
+            let sys = &self.sys_root;
+            let c = self.transports.entry(s.name).or_insert(Cached {
+                transport: Transport::Unknown,
+                seen: 0,
+            });
+            if c.seen == 0 || c.seen != now - 1 {
+                c.transport = detect_transport(sys, &s.name);
+            }
+            c.seen = now;
+            s.transport = c.transport;
+        }
+        // Forget interfaces that are gone once they outnumber live ones.
+        if self.transports.len() > 2 * stats.len() + 64 {
+            self.transports.retain(|_, c| c.seen == now);
+        }
     }
 
     fn fill(&mut self) -> io::Result<usize> {
@@ -431,9 +471,7 @@ impl Source for ProcProvider {
             }
         };
         self.malformed += self.parser.parse(&self.buf[..n], include, out) as u64;
-        for s in out.iter_mut() {
-            s.transport = detect_transport(&self.sys_root, &s.name);
-        }
+        self.apply_transport(out);
         Ok(())
     }
     fn malformed(&self) -> u64 {

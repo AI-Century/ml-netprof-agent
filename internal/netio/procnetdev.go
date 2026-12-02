@@ -116,13 +116,19 @@ func ParseProcNetDev(data []byte, include []string) ([]InterfaceStat, int) {
 // per-read generation stamp instead of scanning the interfaces kept so far.
 // A Parser is not safe for concurrent use.
 type Parser struct {
-	names map[string]*nameEntry
-	gen   uint64
+	names   map[string]*nameEntry
+	gen     uint64
+	entries []*nameEntry // entries[i] belongs to the i-th interface of the last Parse
 }
 
 type nameEntry struct {
 	name string
 	seen uint64 // the read (generation) that last kept this name
+	// Transport cache (O3), kept by ProcProvider. transport is "" until
+	// detected; back is true when the interface was missing from the
+	// previous read, so it may be a different device under the same name.
+	transport string
+	back      bool
 }
 
 // Parse appends the kept interfaces to dst[:0] and returns them, with the
@@ -132,6 +138,7 @@ func (p *Parser) Parse(data []byte, include []string, dst []InterfaceStat) ([]In
 		p.names = make(map[string]*nameEntry)
 	}
 	p.gen++
+	p.entries = p.entries[:0]
 	out := dst[:0]
 	malformed := 0
 	lineNo := 0
@@ -173,7 +180,9 @@ func (p *Parser) Parse(data []byte, include []string, dst []InterfaceStat) ([]In
 			malformed++ // the same name twice in one read: the first wins (rule 9)
 			continue
 		}
+		e.back = e.seen != p.gen-1
 		e.seen = p.gen
+		p.entries = append(p.entries, e)
 		out = append(out, InterfaceStat{Name: e.name, RxBytes: rxB, RxPackets: rxP, TxBytes: txB, TxPackets: txP})
 	}
 	// Interfaces come and go (veths, VFs). Forget names that were not in

@@ -73,6 +73,13 @@ Read under `<sys-root>` (default `/sys`).
 Both are read for the interfaces present at start and written to the JSONL
 start line. Transport is also a label on `/metrics`.
 
+Transport is read when an interface first appears in a successful read, and
+again when it appears after missing from the previous successful read (the
+name may then belong to another device). While the interface stays present
+the value is kept, since a netdev's device does not change while it exists;
+a failed read in between does not count as the interface going away (O3).
+[S11]
+
 ## 3. Sampling and time
 
 - One sampler per process reads at `rate_hz` on absolute deadlines

@@ -4,6 +4,8 @@
 // replay mode and containers (a host /proc mounted elsewhere) can point it
 // at another tree.
 //
+// O3: each interface's transport is cached while it stays present.
+//
 // O2: the file is opened once and re-read with pread into a buffer that is
 // kept between reads and grows when the file outgrows it, and the parse
 // reuses a Parser and the caller's slice, so a read allocates nothing once
@@ -49,6 +51,7 @@ func NewProcProvider(procRoot, sysRoot string) *ProcProvider {
 // SetRoots points the provider at another tree (used by replay mode between
 // steps). The file is reopened on the next read, even if the roots are
 // unchanged, so a replaced file is never read through a stale descriptor.
+// Cached transports are kept: replay steps are snapshots of one host.
 func (p *ProcProvider) SetRoots(procRoot, sysRoot string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -101,10 +104,23 @@ func (p *ProcProvider) StatsInto(include []string, dst []InterfaceStat) ([]Inter
 	if bad > 0 {
 		p.malformed.Add(uint64(bad))
 	}
-	for i := range stats {
-		stats[i].Transport = DetectTransport(p.sysRoot, stats[i].Name)
-	}
+	p.applyTransport(stats)
 	return stats, nil
+}
+
+// applyTransport sets each interface's transport from the cache (O3). It is
+// detected under the sysfs root when an interface is first seen and again
+// when it comes back after missing from a read, since a name can then
+// belong to a different device (TESTING.md S11). While an interface stays
+// present its transport is not read again: a netdev's device does not
+// change while it exists. stats must be the last Parse's output.
+func (p *ProcProvider) applyTransport(stats []InterfaceStat) {
+	for i, e := range p.parser.entries {
+		if e.transport == "" || e.back {
+			e.transport = DetectTransport(p.sysRoot, e.name)
+		}
+		stats[i].Transport = e.transport
+	}
 }
 
 // readLocked returns the whole file, read with pread from offset 0 through

@@ -167,6 +167,20 @@ scenario("s05_rename_midrun", ["S05", "C10"],
           step(dev(row("ens5", 300, 0, 0, 0), row("ib0", 3))), step(dev(row("ens5", 400, 0, 0, 0), row("ib0", 4)))],
          rate_hz=100)
 
+# O3: transport is cached while an interface stays present. eth2 loses its
+# device/infiniband while present (stays infiniband), then disappears and
+# comes back without it (detected again: ethernet by name). /metrics shows the
+# last sample's labels, so the two scenarios stop at either point.
+S11_BOTH, S11_ONE = dev(eth(1), row("eth2", 1)), dev(eth(2))
+S11_STEPS = [step(S11_BOTH, {"eth2": {"ib": True}}), step(S11_BOTH, {}), step(None, {}),
+             step(S11_BOTH, {})]
+scenario("s11a_transport_cached", ["S11"],
+         "eth2's device/infiniband goes away while eth2 stays present, and a read fails: still infiniband.",
+         S11_STEPS, rate_hz=100)
+scenario("s11b_transport_redetected", ["S11"],
+         "eth2 then disappears for one read and comes back without device/infiniband: detected again as ethernet.",
+         S11_STEPS + [step(S11_ONE, {}), step(S11_BOTH, {}), step(S11_BOTH, {})], rate_hz=100)
+
 SPEEDS = {"a": b"1000\n", "b": b"400000\n", "c": b" 100000 \n", "d": b"-1\n", "e": b"0\n", "f": b"garbage\n",
           "g": b"", "h": b"99999999999999999999\n", "i": b"+25000\n", "j": b"9223372036854775808\n", "k": None,
           "l": b"\n10000\n"}
