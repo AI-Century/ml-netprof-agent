@@ -114,6 +114,23 @@ func (s *source) StatsInto(include []string, dst []netio.InterfaceStat) ([]netio
 	return s.p.StatsInto(include, dst)
 }
 
+// StatsAt steps through the scenario like StatsInto, and checks counters
+// against link speed (O9), as on a real host.
+func (s *source) StatsAt(t int64, include []string, dst []netio.InterfaceStat) ([]netio.InterfaceStat, error) {
+	step := s.probe
+	if s.calls > 0 {
+		step = s.steps[s.calls-1]
+	}
+	s.calls++
+	s.p.SetRoots(s.roots(step))
+	if s.calls-1 == len(s.steps) {
+		s.cancel()
+	}
+	return s.p.StatsAt(t, include, dst)
+}
+
+func (s *source) TakeGlitches(dst []netio.Glitch) []netio.Glitch { return s.p.TakeGlitches(dst) }
+
 func (s *source) Malformed() uint64 { return s.p.Malformed() }
 
 // Run replays the scenario in dir, writing JSONL to jsonlPath and, when
@@ -145,6 +162,7 @@ func Run(dir, jsonlPath, metricsPath, collectorName, version string) error {
 	si := StartInfo(smp, sys0, collectorName, version)
 	si.MonoOrigin, si.WallOrigin = sc.MonoStartNs, sc.WallOriginNs
 
+	smp.EnableGlitchEvents()
 	smp.Run(ctx)
 
 	f, err := os.Create(jsonlPath)
@@ -153,6 +171,7 @@ func Run(dir, jsonlPath, metricsPath, collectorName, version string) error {
 	}
 	defer f.Close()
 	w := jsonl.New(f, 256)
+	w.SetGlitchSource(smp.TakeGlitchEvents)
 	if err := w.Start(si); err != nil {
 		return err
 	}

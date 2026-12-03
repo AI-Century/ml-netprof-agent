@@ -14,6 +14,7 @@ type MetricsCollector struct {
 	samples, missed, readErrors, degraded      *prometheus.Desc
 	rate, capacity, lastSample, degradedGapSec *prometheus.Desc
 	malformed                                  *prometheus.Desc
+	glitches                                   *prometheus.Desc
 }
 
 // NewMetricsCollector returns a collector for s.
@@ -32,6 +33,9 @@ func NewMetricsCollector(s *Sampler) *MetricsCollector {
 		lastSample:     d("ml_sampler_last_sample_monotonic_seconds", "Monotonic timestamp of the newest stored sample (CLOCK_MONOTONIC on Linux)."),
 		degradedGapSec: d("ml_sampler_degraded_gap_threshold_seconds", "Gap length above which a gap counts as degraded."),
 		malformed:      d("ml_net_malformed_lines_total", "Lines of /proc/net/dev rejected as malformed; the interface on that line was left out of that sample."),
+		glitches: prometheus.NewDesc("ml_net_counter_glitches_total",
+			"Byte counter steps faster than the interface's link speed (O9); the raw values are kept. Only interfaces with a glitch have a series.",
+			[]string{"interface", "direction"}, nil),
 	}
 }
 
@@ -40,7 +44,7 @@ func (c *MetricsCollector) Name() string { return "sampler" }
 
 // Describe implements prometheus.Collector.
 func (c *MetricsCollector) Describe(ch chan<- *prometheus.Desc) {
-	for _, d := range []*prometheus.Desc{c.samples, c.missed, c.readErrors, c.degraded, c.rate, c.capacity, c.lastSample, c.degradedGapSec, c.malformed} {
+	for _, d := range []*prometheus.Desc{c.samples, c.missed, c.readErrors, c.degraded, c.rate, c.capacity, c.lastSample, c.degradedGapSec, c.malformed, c.glitches} {
 		ch <- d
 	}
 }
@@ -66,5 +70,14 @@ func (c *MetricsCollector) Collect(ch chan<- prometheus.Metric) {
 	}
 	if st.LastSampleT != 0 {
 		gauge(c.lastSample, float64(st.LastSampleT)/1e9)
+	}
+	for _, g := range c.s.GlitchCounts() {
+		name := netio.LabelSafe(g.Name)
+		if g.Rx > 0 {
+			ch <- prometheus.MustNewConstMetric(c.glitches, prometheus.CounterValue, float64(g.Rx), name, "rx")
+		}
+		if g.Tx > 0 {
+			ch <- prometheus.MustNewConstMetric(c.glitches, prometheus.CounterValue, float64(g.Tx), name, "tx")
+		}
 	}
 }

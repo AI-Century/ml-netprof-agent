@@ -174,8 +174,13 @@ def run(sc, steps, collector="ref", version="0"):
     # after missing from a successful read, and kept while it stays present
     # (CONTRACT.md §2, O3). A failed read changes nothing.
     cached, present = {}, set()
+    # Glitch check (O9): the link speed is read when the transport is, and
+    # the check starts over then. Per interface: speed, and per direction
+    # [last value, time it was first seen], or None before the first sample.
+    speed, gstate = {}, {}
+    events, gcount = [], {}
 
-    def read(step):
+    def read(step, t=None):
         nonlocal malformed, present
         st = steps[step]
         if st["proc"] is None:
@@ -185,7 +190,24 @@ def run(sc, steps, collector="ref", version="0"):
         for n, *_ in rows:
             if n not in present or n not in cached:
                 cached[n] = transport(n, st["sys"])
+                speed[n] = link_speed(st["sys"].get(n, {}).get("speed")) or 0
+                gstate[n] = None
         present = {r[0] for r in rows}
+        if t is not None:
+            for n, rb, rp, tb, tp in rows:
+                if gstate[n] is None:
+                    gstate[n] = [[rb, t], [tb, t]]
+                    continue
+                for d, v in ((0, rb), (1, tb)):
+                    last, chg = gstate[n][d]
+                    if v == last:
+                        continue
+                    delta, el = v - last, t - chg
+                    # delta x 8e9 > 2 x mbps x 1e6 x el  <=>  delta x 4000 > mbps x el
+                    if v > last and speed[n] > 0 and delta * 4000 > speed[n] * el:
+                        events.append((t, n, d, delta, el, speed[n]))
+                        gcount[(n, d)] = gcount.get((n, d), 0) + 1
+                    gstate[n][d] = [v, t]
         return [(n, rb, rp, tb, tp, cached[n]) for n, rb, rp, tb, tp in rows]
 
     probe_step = sc.get("probe_step") or sc["steps"][0]
@@ -207,7 +229,7 @@ def run(sc, steps, collector="ref", version="0"):
             missed += skip
             k += skip
         k += 1
-        r = read(step)
+        r = read(step, now)
         if r is None:
             read_errors += 1
             continue
@@ -235,10 +257,23 @@ def run(sc, steps, collector="ref", version="0"):
     lost = len(samples) - len(kept)
     if lost and kept:
         lines.append("{" + f'"t":{fmt_t(wall(kept[0][0]))},"src":"meta","event":"lost","samples":{lost}' + "}")
+    def glitch_line(e):
+        t, n, d, delta, el, mbps = e
+        return ("{" + f'"t":{fmt_t(wall(t))},"mono_ns":{t},"src":"meta","event":"glitch","dev":{fmt_str(n)},'
+                f'"dir":"{("rx", "tx")[d]}","delta":{delta},"elapsed_ns":{el},"link_mbps":{mbps}' + "}")
+
+    # A glitch line follows the net rows of its sample; glitches of samples
+    # that were overwritten come before the next sample written.
+    pending = list(events)
     for t, rows in kept:
+        while pending and pending[0][0] < t:
+            lines.append(glitch_line(pending.pop(0)))
         for n, rb, rp, tb, tp, _ in rows:
             lines.append("{" + f'"t":{fmt_t(wall(t))},"mono_ns":{t},"src":"net","dev":{fmt_str(n)},'
                          f'"rx_bytes":{rb},"tx_bytes":{tb},"rx_packets":{rp},"tx_packets":{tp}' + "}")
+        while pending and pending[0][0] == t:
+            lines.append(glitch_line(pending.pop(0)))
+    lines += [glitch_line(e) for e in pending]
     lines.append("{" + f'"t":{fmt_t(wall(end_mono))},"src":"meta","event":"end","samples":{len(samples)},'
                  f'"missed_deadlines":{missed},"read_errors":{read_errors},"malformed_lines":{malformed},'
                  f'"degraded_gaps":{degraded},"lost_samples":{lost}' + "}")
@@ -257,6 +292,8 @@ def run(sc, steps, collector="ref", version="0"):
     put("ml_sampler_rate_hz", "gauge", rate)
     put("ml_sampler_buffer_capacity_samples", "gauge", cap)
     put("ml_sampler_degraded_gap_threshold_seconds", "gauge", gap / 1e9)
+    for (n, d), c in gcount.items():
+        put("ml_net_counter_glitches_total", "counter", c, interface=label_utf8(n), direction=("rx", "tx")[d])
     if samples:
         put("ml_sampler_last_sample_monotonic_seconds", "gauge", samples[-1][0] / 1e9)
         for n, rb, rp, tb, tp, tr in samples[-1][1]:

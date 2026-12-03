@@ -120,6 +120,7 @@ per line, keys in exactly this order, no spaces:
 ```
 {"t":1764700000.010000000,"src":"meta","event":"start","tracer_version":1,"collector":"go","collector_version":"0.1.0","sources":["net"],"missing":{},"ifaces":["eth0"],"link_mbps":{"eth0":1000},"transport":{"eth0":"ethernet"},"net_hz":100,"clock":"monotonic","mono_origin_ns":1000000000}
 {"t":1764700000.010000000,"mono_ns":1010000000,"src":"net","dev":"eth0","rx_bytes":16977348,"tx_bytes":313947,"rx_packets":1668,"tx_packets":1260}
+{"t":1764700000.010000000,"mono_ns":1010000000,"src":"meta","event":"glitch","dev":"eth0","dir":"rx","delta":4294967296,"elapsed_ns":10000000,"link_mbps":1000}
 {"t":1764700000.050000000,"src":"meta","event":"lost","samples":3}
 {"t":1764700000.090000000,"src":"meta","event":"end","samples":9,"missed_deadlines":0,"read_errors":0,"malformed_lines":0,"degraded_gaps":0,"lost_samples":3}
 ```
@@ -131,6 +132,19 @@ per line, keys in exactly this order, no spaces:
   exact integers up to 2⁶⁴−1. Wraparounds, resets and driver glitches are
   passed through untouched; `compute-sweep fingerprint` already drops resets
   and corrects 2³² glitches using `link_mbps` from the start line. [C01–C06, J04]
+- Glitch lines (O9). A byte counter that grows by `delta` in `elapsed_ns` with
+  `delta × 4000 > link_mbps × elapsed_ns` (more than twice line rate), in
+  exact integer arithmetic, gets a `glitch` line; the row keeps the raw
+  value. `elapsed_ns` runs from the sample at which that counter last
+  changed, so a driver that publishes counters in batches is judged over the
+  whole batch. A counter that drops (reset or wrap) is never a glitch. The
+  link speed is read when the interface is found (at start, or when it comes
+  back after missing from a read), and the check starts over then; with no
+  valid speed there is no check. The line's `mono_ns` and `t` are the
+  sample's; it comes right after that sample's `net` rows, or, if that
+  sample was lost, before the rows of the next sample written. At most 4096
+  glitch lines wait for the writer; past that they are only counted. [C07,
+  C11–C16]
 - `net_hz` is printed as the shortest decimal that round-trips, with no
   exponent (`100`, `0.5`, `333.3`).
 - Interface names are printed byte by byte: printable ASCII except `"` and `\`
@@ -157,6 +171,9 @@ per line, keys in exactly this order, no spaces:
   valid UTF-8 sequence replaced by U+FFFD, one replacement per byte. Linux
   allows such names, and the original agent panicked on them on every
   scrape. [M05]
+- `ml_net_counter_glitches_total{interface,direction}` counts the glitches of
+  §5 per interface and direction, with or without JSONL. Only a pair with at
+  least one glitch has a series. [C07, C16]
 - Go and Rust must expose the same `ml_*` series with the same labels and
   values; formatting may differ. [M04]
 - A collector may build a series' label pairs once and reuse them while the

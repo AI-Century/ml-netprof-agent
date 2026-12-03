@@ -1,4 +1,12 @@
 {
+ "ml_net_counter_glitches_total{direction=rx,interface=eth3}": {
+  "type": "counter",
+  "value": 1.0
+ },
+ "ml_net_counter_glitches_total{direction=rx,interface=eth4}": {
+  "type": "counter",
+  "value": 1.0
+ },
  "ml_net_interface_bytes_total{direction=rx,interface=eth0,transport=ethernet}": {
   "type": "counter",
   "value": 100.0
