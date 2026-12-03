@@ -3,10 +3,14 @@
 
   bench/overhead.py --bin go=HEAD_GO --bin rust=HEAD_RUST \\
                     [--base-bin go=BASE_GO --base-bin rust=BASE_RUST] \\
-                    [--rate 100] [--window 20] [--warmup 3] [--rounds 5] [--out DIR]
+                    [--rate 100] [--window 20] [--warmup 3] [--rounds 5]
+                    [--scrape-every S] [--out DIR]
 
 Each binary runs alone, at --rate Hz with JSONL output on, reading this host's
-/proc/net/dev and /sys, with the HTTP server off. Base and PR run interleaved,
+/proc/net/dev and /sys. With --scrape-every S, /metrics is fetched every S
+seconds from this script, as Prometheus would (the fetching is not counted,
+only the collector's own CPU); without it the HTTP server is off. Base and PR
+run interleaved,
 round by round, so slow drift on the machine hits both. For each run:
 
   cpu %     on-CPU time of every thread over the window (from
@@ -29,8 +33,11 @@ import os
 import statistics
 import subprocess
 import sys
+import socket
 import tempfile
+import threading
 import time
+import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts" / "ci"))
@@ -60,21 +67,51 @@ def rss_kb(pid):
     return None
 
 
-def one_run(binary, rate, warmup, window, workdir):
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class Scraper(threading.Thread):
+    def __init__(self, url, every):
+        super().__init__(daemon=True)
+        self.url, self.every = url, every
+        self.stop_ev = threading.Event()
+        self.ok = self.failed = 0
+
+    def run(self):
+        while not self.stop_ev.wait(self.every):
+            try:
+                with urllib.request.urlopen(self.url, timeout=5) as r:
+                    r.read()
+                self.ok += 1
+            except OSError:
+                self.failed += 1
+
+
+def one_run(binary, rate, warmup, window, workdir, scrape_every=0.0):
     cfg = workdir / "config.yaml"
     cfg.write_text(f"sampler:\n  rate_hz: {rate:g}\n  buffer_seconds: 30\n")
     jsonl = workdir / "samples.jsonl"
     if jsonl.exists():
         jsonl.unlink()
     total = warmup + window + 1
+    listen = "off"
+    if scrape_every > 0:
+        listen = f"127.0.0.1:{free_port()}"
     cmd = [binary, "-config", str(cfg), "-rate-hz", f"{rate:g}", "-jsonl", str(jsonl),
-           "-duration", f"{total}s", "-listen", "off"]
+           "-duration", f"{total}s", "-listen", listen]
     err = open(workdir / "stderr.log", "w")
     p = subprocess.Popen(cmd, stdout=err, stderr=err)
     try:
         time.sleep(warmup)
         if p.poll() is not None:
             raise RuntimeError(f"{binary} exited early with {p.returncode}; see {workdir / 'stderr.log'}")
+        scraper = None
+        if scrape_every > 0:
+            scraper = Scraper(f"http://{listen}/metrics", scrape_every)
+            scraper.start()
         t0, c0 = time.monotonic(), cpu_ns(p.pid)
         rss = []
         end = t0 + window
@@ -84,6 +121,9 @@ def one_run(binary, rate, warmup, window, workdir):
                 rss.append(r)
             time.sleep(min(0.5, max(0.0, end - time.monotonic())))
         t1, c1 = time.monotonic(), cpu_ns(p.pid)
+        if scraper:
+            scraper.stop_ev.set()
+            scraper.join(timeout=10)
         p.wait(timeout=total + 30)
     finally:
         if p.poll() is None:
@@ -103,6 +143,8 @@ def one_run(binary, rate, warmup, window, workdir):
         "rss_median_kb": statistics.median(rss) if rss else None,
         "rows": rows,
         "expected_samples": int(rate * total),
+        "scrapes": scraper.ok if scraper else 0,
+        "scrape_errors": scraper.failed if scraper else 0,
         "exit": p.returncode,
     }
 
@@ -129,6 +171,8 @@ def main():
     ap.add_argument("--window", type=float, default=20.0, help="seconds measured per run")
     ap.add_argument("--warmup", type=float, default=3.0, help="seconds left out after start")
     ap.add_argument("--rounds", type=int, default=5)
+    ap.add_argument("--scrape-every", type=float, default=0.0,
+                    help="fetch /metrics every this many seconds (0: HTTP server off)")
     ap.add_argument("--out", default="overhead-out")
     a = ap.parse_args()
 
@@ -145,18 +189,20 @@ def main():
                 if not b:
                     continue
                 with tempfile.TemporaryDirectory() as td:
-                    r = one_run(b, a.rate, a.warmup, a.window, Path(td))
+                    r = one_run(b, a.rate, a.warmup, a.window, Path(td), a.scrape_every)
                 runs.setdefault((lang, side), []).append(r)
                 print(f"round {k}/{a.rounds} {lang} {side}: {r['cpu_pct']:.3f} % CPU, "
                       f"{r['rss_max_kb']} KiB max RSS, {r['rows']} samples", file=sys.stderr)
 
     (out / "overhead.json").write_text(json.dumps(
-        {"rate_hz": a.rate, "window_s": a.window, "warmup_s": a.warmup, "rounds": a.rounds,
+        {"rate_hz": a.rate, "scrape_every_s": a.scrape_every, "window_s": a.window, "warmup_s": a.warmup, "rounds": a.rounds,
          "runs": {f"{l}-{s}": v for (l, s), v in runs.items()}}, indent=1))
 
     lines = [f"### Collector overhead at {a.rate:g} Hz",
              "",
-             f"Each binary alone, JSONL on, HTTP off, this runner's interfaces; {a.window:g} s measured "
+             f"Each binary alone, JSONL on, "
+             f"{f'/metrics fetched every {a.scrape_every:g} s' if a.scrape_every > 0 else 'HTTP off'}, "
+             f"this runner's interfaces; {a.window:g} s measured "
              f"after {a.warmup:g} s start-up, {a.rounds} rounds, base and PR interleaved. Medians; "
              "CPU is all threads' on-CPU time over the window. Runner numbers are a check, not citable.",
              "",
@@ -189,6 +235,8 @@ def main():
             verdict.append("RSS higher")
         if kept < 0.99:
             verdict.append("missed samples")
+        if any(r["scrape_errors"] for r in h):
+            verdict.append("scrape errors")
         if not verdict:
             verdict.append("lower" if (d_cpu < -FLAG_FRAC and p_cpu < FLAG_P) else "same")
         else:

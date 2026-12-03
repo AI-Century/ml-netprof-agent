@@ -8,6 +8,7 @@ import (
 
 	"github.com/NVIDIA/go-dcgm/pkg/dcgm"
 	"github.com/prometheus/client_golang/prometheus"
+	dto "github.com/prometheus/client_model/go"
 )
 
 var pcieFields = []dcgm.Short{
@@ -15,10 +16,12 @@ var pcieFields = []dcgm.Short{
 	dcgm.DCGM_FI_PROF_PCIE_RX_BYTES,
 }
 
-var pcieFieldDirection = map[dcgm.Short]string{
-	dcgm.DCGM_FI_PROF_PCIE_TX_BYTES: "tx",
-	dcgm.DCGM_FI_PROF_PCIE_RX_BYTES: "rx",
+var pcieFieldDirection = map[dcgm.Short]int{
+	dcgm.DCGM_FI_PROF_PCIE_TX_BYTES: 0,
+	dcgm.DCGM_FI_PROF_PCIE_RX_BYTES: 1,
 }
+
+var pcieDirections = [2]string{"tx", "rx"}
 
 // PCIeCollector collects per-GPU PCIe bandwidth via DCGM profiling fields
 // (DCGM_FI_PROF_PCIE_TX/RX_BYTES, field IDs 1009/1010).
@@ -28,7 +31,10 @@ var pcieFieldDirection = map[dcgm.Short]string{
 type PCIeCollector struct {
 	src      dcgmSource
 	entities []dcgm.GroupEntityPair
-	bwDesc   *prometheus.Desc
+	// labels holds each known GPU's tx and rx label pairs, built once at
+	// start (O7) and only read afterwards.
+	labels map[uint]*[2][]*dto.LabelPair
+	bwDesc *prometheus.Desc
 }
 
 // NewPCIeCollector creates a PCIeCollector using an already-initialised DCGM
@@ -51,7 +57,7 @@ func NewPCIeCollector(watchInterval time.Duration) *PCIeCollector {
 
 // newPCIeCollector builds a collector over src without touching DCGM.
 func newPCIeCollector(src dcgmSource, entities []dcgm.GroupEntityPair) *PCIeCollector {
-	return &PCIeCollector{
+	c := &PCIeCollector{
 		src:      src,
 		entities: entities,
 		bwDesc: prometheus.NewDesc(
@@ -59,7 +65,15 @@ func newPCIeCollector(src dcgmSource, entities []dcgm.GroupEntityPair) *PCIeColl
 			"Current PCIe bandwidth in bytes/s per GPU (DCGM profiling field).",
 			[]string{"gpu_index", "direction"}, nil,
 		),
+		labels: make(map[uint]*[2][]*dto.LabelPair, len(entities)),
 	}
+	for _, e := range entities {
+		c.labels[e.EntityId] = &[2][]*dto.LabelPair{
+			labelPairs(c.bwDesc, idLabel(e.EntityId), "tx"),
+			labelPairs(c.bwDesc, idLabel(e.EntityId), "rx"),
+		}
+	}
+	return c
 }
 
 func (c *PCIeCollector) Name() string { return "pcie" }
@@ -78,7 +92,7 @@ func (c *PCIeCollector) Collect(ch chan<- prometheus.Metric) {
 	}
 	for i := range values {
 		v := &values[i]
-		direction, ok := pcieFieldDirection[v.FieldID]
+		dir, ok := pcieFieldDirection[v.FieldID]
 		if !ok {
 			continue
 		}
@@ -86,9 +100,12 @@ func (c *PCIeCollector) Collect(ch chan<- prometheus.Metric) {
 		if !ok {
 			continue
 		}
-		ch <- prometheus.MustNewConstMetric(
-			c.bwDesc, prometheus.GaugeValue, n,
-			idLabel(v.EntityID), direction,
-		)
+		var lp []*dto.LabelPair
+		if l := c.labels[v.EntityID]; l != nil {
+			lp = l[dir]
+		} else {
+			lp = labelPairs(c.bwDesc, idLabel(v.EntityID), pcieDirections[dir])
+		}
+		ch <- gauge(c.bwDesc, lp, n)
 	}
 }

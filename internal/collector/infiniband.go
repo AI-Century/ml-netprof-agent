@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+	dto "github.com/prometheus/client_model/go"
 )
 
 // InfinibandCollector scrapes per-port counters from the InfiniBand sysfs tree.
@@ -85,6 +86,7 @@ type ibPort struct {
 	device, port string
 	dir          string // .../<device>/ports/<port>/counters
 	files        [len(ibCounters)]counterFile
+	labels       [len(ibCounters)][]*dto.LabelPair // built when the port is found (O7)
 }
 
 func (p *ibPort) close() {
@@ -163,6 +165,17 @@ func (c *InfinibandCollector) Collect(ch chan<- prometheus.Metric) {
 	c.ports = kept
 }
 
+// desc is the series a counter of kind k feeds.
+func (c *InfinibandCollector) desc(k ibKind) *prometheus.Desc {
+	switch k {
+	case ibBytes:
+		return c.bytesDesc
+	case ibPackets:
+		return c.pktsDesc
+	}
+	return c.errorsDesc
+}
+
 // collectPort reads every open counter file of p and emits its series. It
 // reports false, having emitted nothing, if any read failed.
 func (c *InfinibandCollector) collectPort(ch chan<- prometheus.Metric, p *ibPort) bool {
@@ -186,18 +199,10 @@ func (c *InfinibandCollector) collectPort(ch chan<- prometheus.Metric, p *ibPort
 			continue // empty or not a number (I05)
 		}
 		v := float64(vals[i])
-		switch k.kind {
-		case ibBytes:
-			// float math: val*4 in uint64 wraps above 2^62 (I02).
-			ch <- prometheus.MustNewConstMetric(c.bytesDesc, prometheus.CounterValue,
-				v*4, p.device, p.port, k.label)
-		case ibPackets:
-			ch <- prometheus.MustNewConstMetric(c.pktsDesc, prometheus.CounterValue,
-				v, p.device, p.port, k.label)
-		case ibErrors:
-			ch <- prometheus.MustNewConstMetric(c.errorsDesc, prometheus.CounterValue,
-				v, p.device, p.port, k.label)
+		if k.kind == ibBytes {
+			v *= 4 // float math: val*4 in uint64 wraps above 2^62 (I02).
 		}
+		ch <- counter(c.desc(k.kind), p.labels[i], v)
 	}
 	return true
 }
@@ -237,6 +242,9 @@ func (c *InfinibandCollector) scan() {
 						device: device,
 						port:   e.Name(),
 						dir:    filepath.Join(portsPath, e.Name(), "counters"),
+					}
+					for i, k := range ibCounters {
+						p.labels[i] = labelPairs(c.desc(k.kind), labelSafe(device), labelSafe(p.port), k.label)
 					}
 				}
 				open := 0
