@@ -1,0 +1,11 @@
+{
+ "description": "lo and lo0 are dropped with an empty include list; lo1 and loop0 are kept.",
+ "tests": [
+  "P11"
+ ],
+ "rate_hz": 100,
+ "steps": [
+  "s0",
+  "s0"
+ ]
+}

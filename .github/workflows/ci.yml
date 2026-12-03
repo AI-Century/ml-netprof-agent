@@ -1,6 +1,7 @@
-# Added in the AI-Century fork: hardware-free tests and no-cgo builds on
-# every pull request. The nvlink (DCGM, cgo) build is not run here because
-# it needs DCGM headers.
+# Added in the AI-Century fork: hardware-free tests, the Go/Rust conformance
+# suite and no-cgo builds on every pull request. The nvlink (DCGM, cgo) build
+# is not run here because it needs DCGM headers. Test names and results are
+# written to each run's Summary page.
 name: ci
 
 on:
@@ -24,8 +25,8 @@ jobs:
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: gofmt
@@ -37,9 +38,36 @@ jobs:
           go vet ./...
           go vet -tags infiniband ./...
       - name: test
-        run: go test -race -count=1 ./...
+        run: |
+          go test -race -count=1 -json ./... > test.json || true
+          python3 scripts/ci/gotest_summary.py test.json "go test (${{ matrix.arch }})"
       - name: test (infiniband tag)
-        run: go test -race -count=1 -tags infiniband ./...
+        run: |
+          go test -race -count=1 -json -tags infiniband ./... > test-ib.json || true
+          python3 scripts/ci/gotest_summary.py test-ib.json "go test -tags infiniband (${{ matrix.arch }})"
+
+  conformance:
+    name: conformance (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: scenarios match their generator and reference model
+        run: python3 conformance/gen.py --check
+      - name: build
+        run: CGO_ENABLED=0 go build -o bin/agent ./cmd/agent
+      - name: run scenarios
+        run: python3 conformance/run.py --bin go=bin/agent
 
   build:
     name: build linux/${{ matrix.goarch }} ${{ matrix.tags || 'ethernet' }}
@@ -50,8 +78,8 @@ jobs:
         tags: ["", infiniband]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: build (CGO_ENABLED=0)

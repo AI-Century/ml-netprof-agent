@@ -1,0 +1,13 @@
+{
+ "description": "The first sampling read fails; no net row is written until the next one succeeds.",
+ "tests": [
+  "J03"
+ ],
+ "rate_hz": 100,
+ "probe_step": "s1",
+ "steps": [
+  "s0",
+  "s1",
+  "s2"
+ ]
+}

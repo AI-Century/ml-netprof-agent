@@ -1,0 +1,18 @@
+{
+ "description": "One wakeup 25 ms late at 100 Hz: 2 missed, one read in the current slot.",
+ "tests": [
+  "T03"
+ ],
+ "rate_hz": 100,
+ "late_ns": {
+  "2": 25000000
+ },
+ "steps": [
+  "s0",
+  "s1",
+  "s2",
+  "s3",
+  "s4",
+  "s5"
+ ]
+}

@@ -1,0 +1,8 @@
+{"t":1764700000.000000000,"src":"meta","event":"start","tracer_version":1,"collector":"ref","collector_version":"0","sources":["net"],"missing":{},"ifaces":["eth0"],"link_mbps":{},"transport":{"eth0":"ethernet"},"net_hz":100,"clock":"monotonic","mono_origin_ns":1000000000}
+{"t":1764700000.000000000,"mono_ns":1000000000,"src":"net","dev":"eth0","rx_bytes":0,"tx_bytes":0,"rx_packets":0,"tx_packets":0}
+{"t":1764700000.010000000,"mono_ns":1010000000,"src":"net","dev":"eth0","rx_bytes":1500,"tx_bytes":700,"rx_packets":1,"tx_packets":0}
+{"t":1764700000.020000000,"mono_ns":1020000000,"src":"net","dev":"eth0","rx_bytes":3000,"tx_bytes":1400,"rx_packets":3,"tx_packets":1}
+{"t":1764700002.030000000,"mono_ns":3030000000,"src":"net","dev":"eth0","rx_bytes":4500,"tx_bytes":2100,"rx_packets":4,"tx_packets":2}
+{"t":1764700002.040000000,"mono_ns":3040000000,"src":"net","dev":"eth0","rx_bytes":6000,"tx_bytes":2800,"rx_packets":6,"tx_packets":2}
+{"t":1764700002.050000000,"mono_ns":3050000000,"src":"net","dev":"eth0","rx_bytes":7500,"tx_bytes":3500,"rx_packets":7,"tx_packets":3}
+{"t":1764700002.050000000,"src":"meta","event":"end","samples":6,"missed_deadlines":200,"read_errors":0,"malformed_lines":0,"degraded_gaps":1,"lost_samples":0}

@@ -13,7 +13,8 @@ says what we do instead and why.
 The NIC path reads `<proc-root>/net/dev` (default `/proc/net/dev`). Every
 reader, Go or Rust, baseline or optimized, applies these rules.
 
-1. The first two lines are the header and are skipped, whatever they contain. [P01]
+1. The first two lines are the header and are skipped, whatever they contain.
+   Blank (whitespace-only) lines are skipped and not counted. [P01]
 2. A line is only parsed if it ends in `\n`. An unterminated last line is a
    truncated read and is rejected, because a cut-off number still parses as a
    valid, smaller number. [P07]
@@ -35,8 +36,9 @@ reader, Go or Rust, baseline or optimized, applies these rules.
 9. If a name appears twice in one read, the first line wins and the second is
    rejected. [P12]
 10. A rejected line drops only that interface from this sample. It is counted in
-    `malformed_lines` (JSONL end line, `ml_net_malformed_lines_total`). The other
-    interfaces in the same read are kept. [P13]
+    `malformed_lines` (JSONL end line, `ml_net_malformed_lines_total`), which
+    counts every read including the one at startup. The other interfaces in the
+    same read are kept. [P13]
 11. If the file cannot be opened or read at all, the whole read fails: no
     sample is stored and `read_errors` goes up by one. [P14]
 12. Interfaces keep the order the file lists them in. [P15]
@@ -54,8 +56,9 @@ Read under `<sys-root>` (default `/sys`).
   error counts as absent); otherwise by name prefix: `ib` → `infiniband`,
   `efa` → `efa`, `eth` or `en` → `ethernet`, anything else → `unknown`.
   [S01–S05]
-- **Link speed** of `X`: `<sys-root>/class/net/X/speed`, whitespace trimmed,
-  parsed as a signed decimal integer in Mbit/s. Only values > 0 are recorded.
+- **Link speed** of `X`: `<sys-root>/class/net/X/speed`, with whitespace and
+  newlines trimmed from both ends, parsed as a signed decimal integer in Mbit/s
+  (an optional `+` or `-`, then digits, at most 2⁶³−1). Only values > 0 are recorded.
   `-1` (link down), an empty file, garbage, a read error (some drivers return
   `EINVAL`) or a missing file all mean "unknown" and the interface is left out
   of `link_mbps`. [S06–S10]
@@ -81,7 +84,8 @@ start line. Transport is also a label on `/metrics`.
 - Wall time is read once, at the same moment as the monotonic origin. A
   sample's wall time is `wall_origin + (mono_ns − mono_origin)`, so a clock
   step (NTP, manual `date`) after start does not move later timestamps. [T07]
-- `rate_hz` must be in (0, 10000] and `buffer_seconds` must be > 0; anything
+- `rate_hz` must be in (0, 10000], `buffer_seconds` must be > 0, and the ring
+  (`rate_hz × buffer_seconds`) may hold at most 10 000 000 samples; anything
   else, NaN included, is a startup error. [K01–K03]
 
 ## 4. Ring buffer
@@ -135,6 +139,10 @@ per line, keys in exactly this order, no spaces:
   existing ones are not renamed.
 - NIC series are served from the newest sample in the ring. Before the first
   sample there are none. [M03]
+- The `interface` label is the name with every byte that is not part of a
+  valid UTF-8 sequence replaced by U+FFFD, one replacement per byte. Linux
+  allows such names, and the original agent panicked on them on every
+  scrape. [M05]
 - Go and Rust must expose the same `ml_*` series with the same labels and
   values; formatting may differ. [M04]
 

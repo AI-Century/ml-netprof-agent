@@ -1,0 +1,14 @@
+Inter-|   Receive                                                |  Transmit
+ face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed
+  etha:       1       0    0    0    0     0          0         0        0       0    0    0    0     0       0          0
+  ethb:       1       0    0    0    0     0          0         0        0       0    0    0    0     0       0          0
+  ethc:       1       0    0    0    0     0          0         0        0       0    0    0    0     0       0          0
+  ethd:       1       0    0    0    0     0          0         0        0       0    0    0    0     0       0          0
+  ethe:       1       0    0    0    0     0          0         0        0       0    0    0    0     0       0          0
+  ethf:       1       0    0    0    0     0          0         0        0       0    0    0    0     0       0          0
+  ethg:       1       0    0    0    0     0          0         0        0       0    0    0    0     0       0          0
+  ethh:       1       0    0    0    0     0          0         0        0       0    0    0    0     0       0          0
+  ethi:       1       0    0    0    0     0          0         0        0       0    0    0    0     0       0          0
+  ethj:       1       0    0    0    0     0          0         0        0       0    0    0    0     0       0          0
+  ethk:       1       0    0    0    0     0          0         0        0       0    0    0    0     0       0          0
+  ethl:       1       0    0    0    0     0          0         0        0       0    0    0    0     0       0          0

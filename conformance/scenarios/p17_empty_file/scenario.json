@@ -1,0 +1,13 @@
+{
+ "description": "Header only, then a zero-byte file, then data: empty samples are stored but write no rows.",
+ "tests": [
+  "P17"
+ ],
+ "rate_hz": 100,
+ "probe_step": "s2",
+ "steps": [
+  "s0",
+  "s1",
+  "s2"
+ ]
+}

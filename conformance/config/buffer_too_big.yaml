@@ -1,0 +1,3 @@
+sampler:
+  rate_hz: 10000
+  buffer_seconds: 1001

@@ -27,3 +27,20 @@ InfiniBand, NVLink and PCIe collectors still read on scrape for now.
 Tests run without NICs, HCAs or GPUs: `make test` (fake clock and sources, recorded `/proc/net/dev`
 snapshots) and `make test-linux-ib` (fake IB sysfs). CI runs both on linux/amd64 and linux/arm64 and
 builds the no-cgo binaries for both.
+
+## JSONL output, roots and replay (AI-Century fork)
+
+- `-jsonl FILE` also writes every sample as JSON lines in compute-sweep's tracer format, so
+  `compute-sweep fingerprint` reads it unchanged. A writer goroutine drains the ring every 200 ms
+  (`-jsonl-flush-ms`); the sampler never waits on it. SIGINT, SIGTERM or `-duration` end the run with
+  a final drain and an end line carrying the sample, missed-deadline and error counts.
+- `-proc-root` and `-sys-root` point the NIC reader at another tree (a host `/proc` mounted in a
+  container, or a fixture). `-listen off` runs without the HTTP server.
+- `/proc/net/dev` is parsed by the fork's own parser (`internal/netio/procnetdev.go`) rather than
+  gopsutil, which panicked on a short line. A bad line now drops only that interface and is counted in
+  `ml_net_malformed_lines_total`.
+- `-replay DIR` runs the whole pipeline over a recorded scenario on a fake clock; the conformance suite
+  uses it to hold this agent and the Rust collector to the same output, byte for byte.
+
+The behaviour both collectors share is in [docs/CONTRACT.md](docs/CONTRACT.md), the test plan in
+[docs/TESTING.md](docs/TESTING.md), and the shared scenarios in [conformance/](conformance/).

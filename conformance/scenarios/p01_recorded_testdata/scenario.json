@@ -1,0 +1,16 @@
+{
+ "description": "The three hand-checked snapshots from internal/sampler/testdata (real Linux 6.x layout).",
+ "tests": [
+  "P01"
+ ],
+ "rate_hz": 200,
+ "include": [
+  "eth",
+  "ib"
+ ],
+ "steps": [
+  "s0",
+  "s1",
+  "s2"
+ ]
+}

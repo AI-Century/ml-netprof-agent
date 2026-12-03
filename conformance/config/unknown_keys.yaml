@@ -1,0 +1,8 @@
+agent:
+  listen_address: ":9100"
+  colour: blue
+future_section:
+  x: 1
+sampler:
+  rate_hz: 100
+  surprise: true

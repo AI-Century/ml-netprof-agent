@@ -1,0 +1,166 @@
+{
+ "ml_net_interface_bytes_total{direction=rx,interface=bond0,transport=unknown}": {
+  "type": "counter",
+  "value": 7.0
+ },
+ "ml_net_interface_bytes_total{direction=rx,interface=efa0,transport=efa}": {
+  "type": "counter",
+  "value": 3.0
+ },
+ "ml_net_interface_bytes_total{direction=rx,interface=enp1s0,transport=ethernet}": {
+  "type": "counter",
+  "value": 5.0
+ },
+ "ml_net_interface_bytes_total{direction=rx,interface=eth0,transport=ethernet}": {
+  "type": "counter",
+  "value": 4.0
+ },
+ "ml_net_interface_bytes_total{direction=rx,interface=eth2,transport=infiniband}": {
+  "type": "counter",
+  "value": 0.0
+ },
+ "ml_net_interface_bytes_total{direction=rx,interface=eth3,transport=ethernet}": {
+  "type": "counter",
+  "value": 1.0
+ },
+ "ml_net_interface_bytes_total{direction=rx,interface=ib0,transport=infiniband}": {
+  "type": "counter",
+  "value": 2.0
+ },
+ "ml_net_interface_bytes_total{direction=rx,interface=wlan0,transport=unknown}": {
+  "type": "counter",
+  "value": 6.0
+ },
+ "ml_net_interface_bytes_total{direction=tx,interface=bond0,transport=unknown}": {
+  "type": "counter",
+  "value": 0.0
+ },
+ "ml_net_interface_bytes_total{direction=tx,interface=efa0,transport=efa}": {
+  "type": "counter",
+  "value": 0.0
+ },
+ "ml_net_interface_bytes_total{direction=tx,interface=enp1s0,transport=ethernet}": {
+  "type": "counter",
+  "value": 0.0
+ },
+ "ml_net_interface_bytes_total{direction=tx,interface=eth0,transport=ethernet}": {
+  "type": "counter",
+  "value": 0.0
+ },
+ "ml_net_interface_bytes_total{direction=tx,interface=eth2,transport=infiniband}": {
+  "type": "counter",
+  "value": 0.0
+ },
+ "ml_net_interface_bytes_total{direction=tx,interface=eth3,transport=ethernet}": {
+  "type": "counter",
+  "value": 0.0
+ },
+ "ml_net_interface_bytes_total{direction=tx,interface=ib0,transport=infiniband}": {
+  "type": "counter",
+  "value": 0.0
+ },
+ "ml_net_interface_bytes_total{direction=tx,interface=wlan0,transport=unknown}": {
+  "type": "counter",
+  "value": 0.0
+ },
+ "ml_net_interface_packets_total{direction=rx,interface=bond0,transport=unknown}": {
+  "type": "counter",
+  "value": 0.0
+ },
+ "ml_net_interface_packets_total{direction=rx,interface=efa0,transport=efa}": {
+  "type": "counter",
+  "value": 0.0
+ },
+ "ml_net_interface_packets_total{direction=rx,interface=enp1s0,transport=ethernet}": {
+  "type": "counter",
+  "value": 0.0
+ },
+ "ml_net_interface_packets_total{direction=rx,interface=eth0,transport=ethernet}": {
+  "type": "counter",
+  "value": 0.0
+ },
+ "ml_net_interface_packets_total{direction=rx,interface=eth2,transport=infiniband}": {
+  "type": "counter",
+  "value": 0.0
+ },
+ "ml_net_interface_packets_total{direction=rx,interface=eth3,transport=ethernet}": {
+  "type": "counter",
+  "value": 0.0
+ },
+ "ml_net_interface_packets_total{direction=rx,interface=ib0,transport=infiniband}": {
+  "type": "counter",
+  "value": 0.0
+ },
+ "ml_net_interface_packets_total{direction=rx,interface=wlan0,transport=unknown}": {
+  "type": "counter",
+  "value": 0.0
+ },
+ "ml_net_interface_packets_total{direction=tx,interface=bond0,transport=unknown}": {
+  "type": "counter",
+  "value": 0.0
+ },
+ "ml_net_interface_packets_total{direction=tx,interface=efa0,transport=efa}": {
+  "type": "counter",
+  "value": 0.0
+ },
+ "ml_net_interface_packets_total{direction=tx,interface=enp1s0,transport=ethernet}": {
+  "type": "counter",
+  "value": 0.0
+ },
+ "ml_net_interface_packets_total{direction=tx,interface=eth0,transport=ethernet}": {
+  "type": "counter",
+  "value": 0.0
+ },
+ "ml_net_interface_packets_total{direction=tx,interface=eth2,transport=infiniband}": {
+  "type": "counter",
+  "value": 0.0
+ },
+ "ml_net_interface_packets_total{direction=tx,interface=eth3,transport=ethernet}": {
+  "type": "counter",
+  "value": 0.0
+ },
+ "ml_net_interface_packets_total{direction=tx,interface=ib0,transport=infiniband}": {
+  "type": "counter",
+  "value": 0.0
+ },
+ "ml_net_interface_packets_total{direction=tx,interface=wlan0,transport=unknown}": {
+  "type": "counter",
+  "value": 0.0
+ },
+ "ml_net_malformed_lines_total{}": {
+  "type": "counter",
+  "value": 0.0
+ },
+ "ml_sampler_buffer_capacity_samples{}": {
+  "type": "gauge",
+  "value": 3000.0
+ },
+ "ml_sampler_degraded_gap_threshold_seconds{}": {
+  "type": "gauge",
+  "value": 0.15
+ },
+ "ml_sampler_degraded_gaps_total{}": {
+  "type": "counter",
+  "value": 0.0
+ },
+ "ml_sampler_last_sample_monotonic_seconds{}": {
+  "type": "gauge",
+  "value": 1.01
+ },
+ "ml_sampler_missed_deadlines_total{}": {
+  "type": "counter",
+  "value": 0.0
+ },
+ "ml_sampler_rate_hz{}": {
+  "type": "gauge",
+  "value": 100.0
+ },
+ "ml_sampler_read_errors_total{}": {
+  "type": "counter",
+  "value": 0.0
+ },
+ "ml_sampler_samples_total{}": {
+  "type": "counter",
+  "value": 2.0
+ }
+}
