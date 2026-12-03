@@ -159,6 +159,16 @@ per line, keys in exactly this order, no spaces:
   scrape. [M05]
 - Go and Rust must expose the same `ml_*` series with the same labels and
   values; formatting may differ. [M04]
+- InfiniBand (Go, build tag `infiniband`): ports are
+  `<sysfs>/<hca>/ports/<port>` where `<hca>` may be a symlink, as it is on
+  real hosts. Each port reports the 9 counter files it has (`port_rcv_data`,
+  `port_xmit_data` ×4 as `ml_ib_port_data_bytes_total`; `port_*_packets`; and
+  5 error counters with `_` replaced by `.` in the `type` label). A missing,
+  unreadable, empty, non-decimal or over-`u64` file is skipped. The ×4 is done
+  in float64 so it never wraps. The collector may keep counter files open and
+  re-read them from offset 0; a port is dropped on its first failed read, and
+  ports are looked for again on the scrape after a failure and at least every
+  30 s, so an added port appears within 30 s. [I01–I07, I09, I10]
 
 ## 7. Replay mode (for tests)
 

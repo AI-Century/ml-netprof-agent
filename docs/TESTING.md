@@ -189,12 +189,14 @@ path follows once the NIC path is at parity.
 | ID | Case | Expected | Where | Runs on | When |
 |---|---|---|---|---|---|
 | I01 | `port_rcv_data` / `port_xmit_data` in 4-byte units | Reported ×4 | go (exists), conf | CI | now (Go), later (Rust) |
-| I02 | Counter > 2⁶² so ×4 overflows `u64` | Original wraps silently; fixed to use float math for `/metrics` and exact big integers in JSONL | go | CI | O4 |
-| I03 | Some of the 9 counter files missing (older OFED, `port_rcv_packets` absent) | Present ones reported, missing skipped | go | CI | now |
-| I04 | Counter file unreadable (permission denied) | Skipped, no crash | go | CI | now |
-| I05 | Non-numeric or empty counter file | Skipped | go | CI | now |
-| I06 | Device or port removed mid-run | Its series stop, no crash; after O4 the cached paths are dropped on the first failed read | go | CI | O4 |
-| I07 | Port added mid-run (hotplug) | Found on the next rescan (O4 rescans on error and periodically) | go | CI | O4 |
+| I02 | Counter > 2⁶² so ×4 overflows `u64` | Original wraps silently; O4 multiplies in float64 for `/metrics` (IB has no JSONL rows yet; when it does they need exact integers) | go (`TestI02…`) | CI | O4 |
+| I03 | Some of the 9 counter files missing (older OFED, `port_rcv_packets` absent) | Present ones reported, missing skipped | go (`TestI03…`, added in O4) | CI | O4 |
+| I04 | Counter file unreadable (permission denied) | Skipped, no crash | go (`TestI04…`, skipped as root) | CI | O4 |
+| I05 | Non-numeric, empty, over 2⁶⁴ or over-long counter file | Skipped | go (`TestI05…`, `TestParseCounter`) | CI | O4 |
+| I06 | Device or port removed mid-run | Its series stop at once, no crash; the port's open files are dropped on the first failed read and the next scrape rescans | go (`TestI06…`, failing reader) | CI | O4 |
+| I07 | Port added mid-run (hotplug) | Found on the first scrape at or after `RescanInterval` (30 s) | go (`TestI07…`, injected clock) | CI | O4 |
+| I09 | `/sys/class/infiniband/<hca>` is a symlink into `/sys/devices`, as on real hosts | Device reported (the original skipped symlinked entries and reported nothing) | go (`TestI09…`) | CI | O4 |
+| I10 | Counter rewritten in place between scrapes, longer then shorter | Each scrape reads the current value through the kept-open file | go (`TestIBRereadsKeptOpenFiles`) | CI | O4 |
 | I08 | Real ConnectX on the H100 pair | Bytes match `perfquery` | go, rust | H100 | later |
 
 ## B. Benchmarks (CI, relative only)
