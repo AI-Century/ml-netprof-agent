@@ -1,0 +1,13 @@
+{
+ "description": "0.5 Hz and a rate that is not a whole number of ns.",
+ "tests": [
+  "T08"
+ ],
+ "rate_hz": 0.5,
+ "steps": [
+  "s0",
+  "s1",
+  "s2",
+  "s3"
+ ]
+}

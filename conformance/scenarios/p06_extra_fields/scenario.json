@@ -1,0 +1,11 @@
+{
+ "description": "A 17th column, as a future kernel might add.",
+ "tests": [
+  "P06"
+ ],
+ "rate_hz": 100,
+ "steps": [
+  "s0",
+  "s0"
+ ]
+}

@@ -1,0 +1,14 @@
+{
+ "description": "Speed files: valid, -1, 0, garbage, empty, overflowing, signed, missing, and with blank lines.",
+ "tests": [
+  "S06",
+  "S07",
+  "S08",
+  "S09"
+ ],
+ "rate_hz": 100,
+ "steps": [
+  "s0",
+  "s0"
+ ]
+}

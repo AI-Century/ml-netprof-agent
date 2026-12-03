@@ -1,0 +1,11 @@
+{
+ "description": "The last line is cut off mid-number with no newline, as a short read would leave it.",
+ "tests": [
+  "P07"
+ ],
+ "rate_hz": 100,
+ "steps": [
+  "s0",
+  "s1"
+ ]
+}

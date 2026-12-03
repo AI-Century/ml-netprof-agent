@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -28,6 +29,9 @@ import (
 
 // MaxRateHz is the highest rate New accepts.
 const MaxRateHz = 10000
+
+// MaxBufferSamples caps the ring's capacity (rate_hz × buffer_seconds).
+const MaxBufferSamples = 10_000_000
 
 // DefaultDegradedGap is the gap between consecutive samples above which the
 // stream is flagged as degraded.
@@ -44,6 +48,10 @@ type Config struct {
 	Include []string
 	// DegradedGap overrides DefaultDegradedGap when non-zero.
 	DegradedGap time.Duration
+	// WallNs returns wall-clock time in Unix nanoseconds. It is read once,
+	// at the same moment as the monotonic origin. Nil means time.Now.
+	// Replay mode sets it to a fixed value.
+	WallNs func() int64
 }
 
 // Stats are the sampler's running counts.
@@ -71,6 +79,16 @@ type Sampler struct {
 
 	originMono atomic.Int64
 	originWall atomic.Pointer[time.Time]
+	wallNs     func() int64
+	probe      []netio.InterfaceStat
+	buf        []netio.InterfaceStat // reused per read when src is a netio.StatsIntoer (O2)
+
+	// Counter glitches (O9, glitch.go).
+	gbuf    []netio.Glitch
+	gmu     sync.Mutex
+	gcounts map[string]*[2]uint64
+	gq      []GlitchEvent
+	gqOn    bool
 }
 
 // New builds a Sampler on the system clock. It reads src once to size the
@@ -79,12 +97,29 @@ func New(src netio.NetworkStatsProvider, cfg Config) (*Sampler, error) {
 	return newWithClock(src, cfg, SystemClock{})
 }
 
-func newWithClock(src netio.NetworkStatsProvider, cfg Config, clock Clock) (*Sampler, error) {
-	if !(cfg.RateHz > 0 && cfg.RateHz <= MaxRateHz) {
-		return nil, fmt.Errorf("sampler: rate_hz %v out of range (0, %d]", cfg.RateHz, MaxRateHz)
+// NewWithClock builds a Sampler on the given clock (replay mode and tests).
+func NewWithClock(src netio.NetworkStatsProvider, cfg Config, clock Clock) (*Sampler, error) {
+	return newWithClock(src, cfg, clock)
+}
+
+// ValidateConfig checks the sampling rate and buffer length (docs/CONTRACT.md
+// §3): rate_hz in (0, MaxRateHz], buffer_seconds > 0, NaN rejected.
+func ValidateConfig(rateHz, bufferSeconds float64) error {
+	if !(rateHz > 0 && rateHz <= MaxRateHz) {
+		return fmt.Errorf("sampler: rate_hz %v out of range (0, %d]", rateHz, MaxRateHz)
 	}
-	if !(cfg.BufferSeconds > 0) {
-		return nil, fmt.Errorf("sampler: buffer_seconds %v must be > 0", cfg.BufferSeconds)
+	if !(bufferSeconds > 0) {
+		return fmt.Errorf("sampler: buffer_seconds %v must be > 0", bufferSeconds)
+	}
+	if rateHz*bufferSeconds > MaxBufferSamples {
+		return fmt.Errorf("sampler: rate_hz × buffer_seconds = %v samples, more than the %d the ring may hold", rateHz*bufferSeconds, MaxBufferSamples)
+	}
+	return nil
+}
+
+func newWithClock(src netio.NetworkStatsProvider, cfg Config, clock Clock) (*Sampler, error) {
+	if err := ValidateConfig(cfg.RateHz, cfg.BufferSeconds); err != nil {
+		return nil, err
 	}
 	period := int64(float64(time.Second) / cfg.RateHz)
 	if period < 1 {
@@ -101,7 +136,13 @@ func newWithClock(src netio.NetworkStatsProvider, cfg Config, clock Clock) (*Sam
 	capacity := int(cfg.RateHz*cfg.BufferSeconds + 0.5)
 	// Leave headroom for interfaces that appear after start (VFs, tunnels).
 	ifaces := len(probe) + 4
+	wallNs := cfg.WallNs
+	if wallNs == nil {
+		wallNs = func() int64 { return time.Now().UnixNano() }
+	}
 	return &Sampler{
+		wallNs:      wallNs,
+		probe:       append([]netio.InterfaceStat(nil), probe...),
 		src:         src,
 		include:     cfg.Include,
 		clock:       clock,
@@ -131,6 +172,13 @@ func (s *Sampler) Origin() (mono int64, wall time.Time) {
 	return 0, time.Time{}
 }
 
+// Probe returns the interfaces seen by the first read in New (the
+// interfaces present at start).
+func (s *Sampler) Probe() []netio.InterfaceStat { return s.probe }
+
+// Source returns the provider the sampler reads.
+func (s *Sampler) Source() netio.NetworkStatsProvider { return s.src }
+
 // Stats returns a snapshot of the running counts.
 func (s *Sampler) Stats() Stats {
 	return Stats{
@@ -154,7 +202,7 @@ func (s *Sampler) Run(ctx context.Context) {
 	defer runtime.UnlockOSThread()
 
 	start := s.clock.Now()
-	wall := time.Now()
+	wall := time.Unix(0, s.wallNs())
 	s.originMono.Store(start)
 	s.originWall.Store(&wall)
 
@@ -175,11 +223,18 @@ func (s *Sampler) Run(ctx context.Context) {
 		}
 		k++
 
-		stats, err := s.src.Stats(s.include)
+		stats, err := s.read(now)
 		end := s.clock.Now()
 		if err != nil {
 			s.readErrors.Add(1)
 			continue
+		}
+		// Glitches are counted and queued before the sample is pushed, so a
+		// writer that sees the sample also sees its glitches.
+		if gs, ok := s.src.(GlitchSource); ok {
+			if s.gbuf = gs.TakeGlitches(s.gbuf[:0]); len(s.gbuf) > 0 {
+				s.recordGlitches(now, s.gbuf)
+			}
 		}
 		if haveLast && now-lastT > s.degradedGap {
 			s.degraded.Add(1)
@@ -189,6 +244,27 @@ func (s *Sampler) Run(ctx context.Context) {
 		s.lastT.Store(now)
 		s.samples.Add(1)
 	}
+}
+
+// read takes one reading, stamped now, from the source, into the sampler's
+// own slice when the source can fill one. Ring.Push copies it, so reusing it
+// is safe. A GlitchSource also checks the counters against link speed (O9).
+func (s *Sampler) read(now int64) ([]netio.InterfaceStat, error) {
+	if gs, ok := s.src.(GlitchSource); ok {
+		stats, err := gs.StatsAt(now, s.include, s.buf)
+		if cap(stats) > cap(s.buf) {
+			s.buf = stats[:0]
+		}
+		return stats, err
+	}
+	if si, ok := s.src.(netio.StatsIntoer); ok {
+		stats, err := si.StatsInto(s.include, s.buf)
+		if cap(stats) > cap(s.buf) {
+			s.buf = stats[:0]
+		}
+		return stats, err
+	}
+	return s.src.Stats(s.include)
 }
 
 // LatestProvider serves the newest sample in a Ring through the

@@ -1,0 +1,16 @@
+{"t":1764700000.000000000,"src":"meta","event":"start","tracer_version":1,"collector":"ref","collector_version":"0","sources":["net"],"missing":{},"ifaces":["eth0","eth1","eth2","eth3","eth4","eth5"],"link_mbps":{"eth3":1000,"eth4":1000},"transport":{"eth0":"ethernet","eth1":"ethernet","eth2":"ethernet","eth3":"ethernet","eth4":"ethernet","eth5":"ethernet"},"net_hz":100,"clock":"monotonic","mono_origin_ns":1000000000}
+{"t":1764700000.000000000,"mono_ns":1000000000,"src":"net","dev":"eth0","rx_bytes":4294967200,"tx_bytes":0,"rx_packets":10,"tx_packets":0}
+{"t":1764700000.000000000,"mono_ns":1000000000,"src":"net","dev":"eth1","rx_bytes":18446744073709551600,"tx_bytes":9007199254740993,"rx_packets":1,"tx_packets":0}
+{"t":1764700000.000000000,"mono_ns":1000000000,"src":"net","dev":"eth2","rx_bytes":5000000,"tx_bytes":0,"rx_packets":5,"tx_packets":0}
+{"t":1764700000.000000000,"mono_ns":1000000000,"src":"net","dev":"eth3","rx_bytes":1000000,"tx_bytes":0,"rx_packets":1,"tx_packets":0}
+{"t":1764700000.000000000,"mono_ns":1000000000,"src":"net","dev":"eth4","rx_bytes":1000,"tx_bytes":0,"rx_packets":1,"tx_packets":0}
+{"t":1764700000.000000000,"mono_ns":1000000000,"src":"net","dev":"eth5","rx_bytes":10,"tx_bytes":0,"rx_packets":1,"tx_packets":0}
+{"t":1764700000.010000000,"mono_ns":1010000000,"src":"net","dev":"eth0","rx_bytes":100,"tx_bytes":0,"rx_packets":11,"tx_packets":0}
+{"t":1764700000.010000000,"mono_ns":1010000000,"src":"net","dev":"eth1","rx_bytes":50,"tx_bytes":9007199254740995,"rx_packets":2,"tx_packets":0}
+{"t":1764700000.010000000,"mono_ns":1010000000,"src":"net","dev":"eth2","rx_bytes":0,"tx_bytes":0,"rx_packets":0,"tx_packets":0}
+{"t":1764700000.010000000,"mono_ns":1010000000,"src":"net","dev":"eth3","rx_bytes":4295968496,"tx_bytes":0,"rx_packets":2,"tx_packets":0}
+{"t":1764700000.010000000,"mono_ns":1010000000,"src":"net","dev":"eth4","rx_bytes":3000001000,"tx_bytes":0,"rx_packets":2,"tx_packets":0}
+{"t":1764700000.010000000,"mono_ns":1010000000,"src":"net","dev":"eth5","rx_bytes":5000000000010,"tx_bytes":0,"rx_packets":2,"tx_packets":0}
+{"t":1764700000.010000000,"mono_ns":1010000000,"src":"meta","event":"glitch","dev":"eth3","dir":"rx","delta":4294968496,"elapsed_ns":10000000,"link_mbps":1000}
+{"t":1764700000.010000000,"mono_ns":1010000000,"src":"meta","event":"glitch","dev":"eth4","dir":"rx","delta":3000000000,"elapsed_ns":10000000,"link_mbps":1000}
+{"t":1764700000.010000000,"src":"meta","event":"end","samples":2,"missed_deadlines":0,"read_errors":0,"malformed_lines":0,"degraded_gaps":0,"lost_samples":0}

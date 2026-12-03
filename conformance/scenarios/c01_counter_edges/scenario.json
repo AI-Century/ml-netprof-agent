@@ -1,0 +1,18 @@
+{
+ "description": "32-bit wrap, 64-bit wrap, a reset, the Jetson nvethernet 2^32 jump on a 1000 Mbit/s link, an over-speed jump and a big jump with unknown speed. Every value is written raw.",
+ "tests": [
+  "C01",
+  "C02",
+  "C03",
+  "C04",
+  "C05",
+  "C06",
+  "C07",
+  "C08"
+ ],
+ "rate_hz": 100,
+ "steps": [
+  "s0",
+  "s1"
+ ]
+}

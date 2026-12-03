@@ -1,0 +1,14 @@
+{
+ "description": "No colon, empty name, a 16-byte name, a duplicate and a bad field, among three good lines.",
+ "tests": [
+  "P03",
+  "P04",
+  "P12",
+  "P13"
+ ],
+ "rate_hz": 100,
+ "steps": [
+  "s0",
+  "s0"
+ ]
+}

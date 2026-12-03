@@ -1,0 +1,54 @@
+{
+ "ml_net_interface_bytes_total{direction=rx,interface=eth0,transport=ethernet}": {
+  "type": "counter",
+  "value": 10500.0
+ },
+ "ml_net_interface_bytes_total{direction=tx,interface=eth0,transport=ethernet}": {
+  "type": "counter",
+  "value": 4900.0
+ },
+ "ml_net_interface_packets_total{direction=rx,interface=eth0,transport=ethernet}": {
+  "type": "counter",
+  "value": 10.0
+ },
+ "ml_net_interface_packets_total{direction=tx,interface=eth0,transport=ethernet}": {
+  "type": "counter",
+  "value": 4.0
+ },
+ "ml_net_malformed_lines_total{}": {
+  "type": "counter",
+  "value": 0.0
+ },
+ "ml_sampler_buffer_capacity_samples{}": {
+  "type": "gauge",
+  "value": 9999.0
+ },
+ "ml_sampler_degraded_gap_threshold_seconds{}": {
+  "type": "gauge",
+  "value": 0.15
+ },
+ "ml_sampler_degraded_gaps_total{}": {
+  "type": "counter",
+  "value": 0.0
+ },
+ "ml_sampler_last_sample_monotonic_seconds{}": {
+  "type": "gauge",
+  "value": 1.0210021
+ },
+ "ml_sampler_missed_deadlines_total{}": {
+  "type": "counter",
+  "value": 0.0
+ },
+ "ml_sampler_rate_hz{}": {
+  "type": "gauge",
+  "value": 333.3
+ },
+ "ml_sampler_read_errors_total{}": {
+  "type": "counter",
+  "value": 0.0
+ },
+ "ml_sampler_samples_total{}": {
+  "type": "counter",
+  "value": 8.0
+ }
+}

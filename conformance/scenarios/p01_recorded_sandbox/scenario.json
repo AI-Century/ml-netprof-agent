@@ -1,0 +1,15 @@
+{
+ "description": "Four /proc/net/dev snapshots recorded on a Linux 6.x cloud VM while it fetched from GitHub; eth0's speed file reads -1 there and the ifb devices' speed fails with EINVAL (left out here).",
+ "tests": [
+  "P01",
+  "S07",
+  "S08"
+ ],
+ "rate_hz": 100,
+ "steps": [
+  "s0",
+  "s1",
+  "s2",
+  "s3"
+ ]
+}

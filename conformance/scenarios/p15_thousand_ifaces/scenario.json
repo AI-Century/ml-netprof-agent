@@ -1,0 +1,11 @@
+{
+ "description": "A container host with 1000 veth interfaces (about 120 KB), in file order.",
+ "tests": [
+  "P15"
+ ],
+ "rate_hz": 100,
+ "steps": [
+  "s0",
+  "s1"
+ ]
+}

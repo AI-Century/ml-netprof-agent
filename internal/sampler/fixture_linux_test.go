@@ -8,17 +8,16 @@ package sampler
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/AI-Century/ml-netprof-agent/internal/netio"
 )
 
-// replaySource points gopsutil at the next snapshot before each read and
-// stays on the last one.
+// replaySource points the /proc/net/dev reader at the next snapshot before
+// each read and stays on the last one.
 type replaySource struct {
-	inner netio.NetworkStatsProvider
+	inner *netio.ProcProvider
 	dirs  []string
 	calls int
 }
@@ -29,12 +28,11 @@ func (r *replaySource) Stats(include []string) ([]netio.InterfaceStat, error) {
 		i = len(r.dirs) - 1
 	}
 	r.calls++
-	os.Setenv("HOST_PROC", r.dirs[i])
+	r.inner.SetRoots(r.dirs[i], filepath.Join(r.dirs[i], "no-sys"))
 	return r.inner.Stats(include)
 }
 
 func TestSamplerOverRecordedProcNetDev(t *testing.T) {
-	t.Setenv("HOST_PROC", "") // restored after the test
 	var dirs []string
 	for _, d := range []string{"proc_t0", "proc_t0", "proc_t1", "proc_t2"} { // probe, then 3 samples
 		abs, err := filepath.Abs(filepath.Join("testdata", d))
@@ -43,7 +41,7 @@ func TestSamplerOverRecordedProcNetDev(t *testing.T) {
 		}
 		dirs = append(dirs, abs)
 	}
-	src := &replaySource{inner: netio.NewProvider(), dirs: dirs}
+	src := &replaySource{inner: netio.NewProcProvider("", ""), dirs: dirs}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

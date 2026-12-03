@@ -1,0 +1,18 @@
+{
+ "description": "A 2 s stall at 100 Hz: 200 missed deadlines and one degraded gap.",
+ "tests": [
+  "T04"
+ ],
+ "rate_hz": 100,
+ "late_ns": {
+  "3": 2000000000
+ },
+ "steps": [
+  "s0",
+  "s1",
+  "s2",
+  "s3",
+  "s4",
+  "s5"
+ ]
+}

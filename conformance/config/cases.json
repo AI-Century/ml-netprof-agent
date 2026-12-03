@@ -1,0 +1,21 @@
+[
+ {"id": "K04", "file": "default.yaml", "ok": true},
+ {"id": "K01", "file": "rate_zero.yaml", "ok": false},
+ {"id": "K01", "file": "rate_negative.yaml", "ok": false},
+ {"id": "K01", "file": "rate_too_high.yaml", "ok": false},
+ {"id": "K01", "file": "rate_nan.yaml", "ok": false},
+ {"id": "K01", "file": "rate_max.yaml", "ok": true},
+ {"id": "K02", "file": "buffer_zero.yaml", "ok": false},
+ {"id": "K02", "file": "buffer_negative.yaml", "ok": false},
+ {"id": "K02", "file": "buffer_too_big.yaml", "ok": false},
+ {"id": "K03", "file": "does-not-exist.yaml", "ok": false},
+ {"id": "K04", "file": "empty.yaml", "ok": true},
+ {"id": "K04", "file": "sampler_only.yaml", "ok": true},
+ {"id": "K05", "file": "unknown_keys.yaml", "ok": true},
+ {"id": "K06", "file": "rate_zero.yaml", "args": ["-rate-hz", "50"], "ok": true},
+ {"id": "K06", "file": "rate_too_high.yaml", "args": ["-rate-hz", "100"], "ok": true},
+ {"id": "K07", "file": "quoted_rate.yaml", "ok": false},
+ {"id": "K09", "file": "section_empty.yaml", "ok": true},
+ {"id": "K10", "file": "key_case.yaml", "ok": true},
+ {"id": "K11", "file": "rate_list.yaml", "ok": false}
+]

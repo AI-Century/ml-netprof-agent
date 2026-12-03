@@ -1,0 +1,20 @@
+{
+ "description": "Gaps of exactly 150 ms (not degraded) and 150 ms + 1 ns (degraded).",
+ "tests": [
+  "T05"
+ ],
+ "rate_hz": 100,
+ "degraded_gap_ns": 150000000,
+ "late_ns": {
+  "1": 140000000,
+  "3": 140000001
+ },
+ "steps": [
+  "s0",
+  "s1",
+  "s2",
+  "s3",
+  "s4",
+  "s5"
+ ]
+}

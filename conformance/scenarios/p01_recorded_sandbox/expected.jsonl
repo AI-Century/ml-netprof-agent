@@ -1,0 +1,14 @@
+{"t":1764700000.000000000,"src":"meta","event":"start","tracer_version":1,"collector":"ref","collector_version":"0","sources":["net"],"missing":{},"ifaces":["ifb0","ifb1","eth0"],"link_mbps":{},"transport":{"ifb0":"unknown","ifb1":"unknown","eth0":"ethernet"},"net_hz":100,"clock":"monotonic","mono_origin_ns":1000000000}
+{"t":1764700000.000000000,"mono_ns":1000000000,"src":"net","dev":"ifb0","rx_bytes":0,"tx_bytes":0,"rx_packets":0,"tx_packets":0}
+{"t":1764700000.000000000,"mono_ns":1000000000,"src":"net","dev":"ifb1","rx_bytes":0,"tx_bytes":0,"rx_packets":0,"tx_packets":0}
+{"t":1764700000.000000000,"mono_ns":1000000000,"src":"net","dev":"eth0","rx_bytes":22755563,"tx_bytes":888236,"rx_packets":3225,"tx_packets":2571}
+{"t":1764700000.010000000,"mono_ns":1010000000,"src":"net","dev":"ifb0","rx_bytes":0,"tx_bytes":0,"rx_packets":0,"tx_packets":0}
+{"t":1764700000.010000000,"mono_ns":1010000000,"src":"net","dev":"ifb1","rx_bytes":0,"tx_bytes":0,"rx_packets":0,"tx_packets":0}
+{"t":1764700000.010000000,"mono_ns":1010000000,"src":"net","dev":"eth0","rx_bytes":22769164,"tx_bytes":894273,"rx_packets":3250,"tx_packets":2596}
+{"t":1764700000.020000000,"mono_ns":1020000000,"src":"net","dev":"ifb0","rx_bytes":0,"tx_bytes":0,"rx_packets":0,"tx_packets":0}
+{"t":1764700000.020000000,"mono_ns":1020000000,"src":"net","dev":"ifb1","rx_bytes":0,"tx_bytes":0,"rx_packets":0,"tx_packets":0}
+{"t":1764700000.020000000,"mono_ns":1020000000,"src":"net","dev":"eth0","rx_bytes":22778761,"tx_bytes":897825,"rx_packets":3268,"tx_packets":2613}
+{"t":1764700000.030000000,"mono_ns":1030000000,"src":"net","dev":"ifb0","rx_bytes":0,"tx_bytes":0,"rx_packets":0,"tx_packets":0}
+{"t":1764700000.030000000,"mono_ns":1030000000,"src":"net","dev":"ifb1","rx_bytes":0,"tx_bytes":0,"rx_packets":0,"tx_packets":0}
+{"t":1764700000.030000000,"mono_ns":1030000000,"src":"net","dev":"eth0","rx_bytes":22788116,"tx_bytes":901191,"rx_packets":3283,"tx_packets":2628}
+{"t":1764700000.030000000,"src":"meta","event":"end","samples":4,"missed_deadlines":0,"read_errors":0,"malformed_lines":0,"degraded_gaps":0,"lost_samples":0}

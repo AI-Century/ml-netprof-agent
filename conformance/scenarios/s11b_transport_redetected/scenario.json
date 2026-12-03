@@ -1,0 +1,16 @@
+{
+ "description": "eth2 then disappears for one read and comes back without device/infiniband: detected again as ethernet.",
+ "tests": [
+  "S11"
+ ],
+ "rate_hz": 100,
+ "steps": [
+  "s0",
+  "s1",
+  "s2",
+  "s1",
+  "s3",
+  "s1",
+  "s1"
+ ]
+}

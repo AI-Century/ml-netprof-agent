@@ -1,0 +1,21 @@
+{
+ "description": "A ring of 3 samples drained only at the end: 7 samples are lost and reported.",
+ "tests": [
+  "R06",
+  "J08"
+ ],
+ "rate_hz": 100,
+ "buffer_seconds": 0.03,
+ "steps": [
+  "s0",
+  "s1",
+  "s2",
+  "s3",
+  "s4",
+  "s5",
+  "s6",
+  "s7",
+  "s8",
+  "s9"
+ ]
+}

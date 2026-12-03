@@ -1,0 +1,118 @@
+{
+ "ml_net_interface_bytes_total{direction=rx,interface=bad\ufffd\ufffd,transport=unknown}": {
+  "type": "counter",
+  "value": 3.0
+ },
+ "ml_net_interface_bytes_total{direction=rx,interface=caf\u00e9,transport=unknown}": {
+  "type": "counter",
+  "value": 4.0
+ },
+ "ml_net_interface_bytes_total{direction=rx,interface=ctl\u0001\u007f,transport=unknown}": {
+  "type": "counter",
+  "value": 2.0
+ },
+ "ml_net_interface_bytes_total{direction=rx,interface=half\ufffd\ufffd,transport=unknown}": {
+  "type": "counter",
+  "value": 5.0
+ },
+ "ml_net_interface_bytes_total{direction=rx,interface=we\"ird\\,transport=unknown}": {
+  "type": "counter",
+  "value": 1.0
+ },
+ "ml_net_interface_bytes_total{direction=tx,interface=bad\ufffd\ufffd,transport=unknown}": {
+  "type": "counter",
+  "value": 3.0
+ },
+ "ml_net_interface_bytes_total{direction=tx,interface=caf\u00e9,transport=unknown}": {
+  "type": "counter",
+  "value": 4.0
+ },
+ "ml_net_interface_bytes_total{direction=tx,interface=ctl\u0001\u007f,transport=unknown}": {
+  "type": "counter",
+  "value": 2.0
+ },
+ "ml_net_interface_bytes_total{direction=tx,interface=half\ufffd\ufffd,transport=unknown}": {
+  "type": "counter",
+  "value": 5.0
+ },
+ "ml_net_interface_bytes_total{direction=tx,interface=we\"ird\\,transport=unknown}": {
+  "type": "counter",
+  "value": 1.0
+ },
+ "ml_net_interface_packets_total{direction=rx,interface=bad\ufffd\ufffd,transport=unknown}": {
+  "type": "counter",
+  "value": 3.0
+ },
+ "ml_net_interface_packets_total{direction=rx,interface=caf\u00e9,transport=unknown}": {
+  "type": "counter",
+  "value": 4.0
+ },
+ "ml_net_interface_packets_total{direction=rx,interface=ctl\u0001\u007f,transport=unknown}": {
+  "type": "counter",
+  "value": 2.0
+ },
+ "ml_net_interface_packets_total{direction=rx,interface=half\ufffd\ufffd,transport=unknown}": {
+  "type": "counter",
+  "value": 5.0
+ },
+ "ml_net_interface_packets_total{direction=rx,interface=we\"ird\\,transport=unknown}": {
+  "type": "counter",
+  "value": 1.0
+ },
+ "ml_net_interface_packets_total{direction=tx,interface=bad\ufffd\ufffd,transport=unknown}": {
+  "type": "counter",
+  "value": 3.0
+ },
+ "ml_net_interface_packets_total{direction=tx,interface=caf\u00e9,transport=unknown}": {
+  "type": "counter",
+  "value": 4.0
+ },
+ "ml_net_interface_packets_total{direction=tx,interface=ctl\u0001\u007f,transport=unknown}": {
+  "type": "counter",
+  "value": 2.0
+ },
+ "ml_net_interface_packets_total{direction=tx,interface=half\ufffd\ufffd,transport=unknown}": {
+  "type": "counter",
+  "value": 5.0
+ },
+ "ml_net_interface_packets_total{direction=tx,interface=we\"ird\\,transport=unknown}": {
+  "type": "counter",
+  "value": 1.0
+ },
+ "ml_net_malformed_lines_total{}": {
+  "type": "counter",
+  "value": 0.0
+ },
+ "ml_sampler_buffer_capacity_samples{}": {
+  "type": "gauge",
+  "value": 3000.0
+ },
+ "ml_sampler_degraded_gap_threshold_seconds{}": {
+  "type": "gauge",
+  "value": 0.15
+ },
+ "ml_sampler_degraded_gaps_total{}": {
+  "type": "counter",
+  "value": 0.0
+ },
+ "ml_sampler_last_sample_monotonic_seconds{}": {
+  "type": "gauge",
+  "value": 1.01
+ },
+ "ml_sampler_missed_deadlines_total{}": {
+  "type": "counter",
+  "value": 0.0
+ },
+ "ml_sampler_rate_hz{}": {
+  "type": "gauge",
+  "value": 100.0
+ },
+ "ml_sampler_read_errors_total{}": {
+  "type": "counter",
+  "value": 0.0
+ },
+ "ml_sampler_samples_total{}": {
+  "type": "counter",
+  "value": 2.0
+ }
+}
