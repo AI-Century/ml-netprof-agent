@@ -28,8 +28,13 @@ the latest value of each field, and DCGM refreshes them every `nvlink.watch_inte
 
 Tests run without NICs, HCAs or GPUs: `make test` (fake clock and sources, recorded `/proc/net/dev`
 snapshots), `make test-linux-ib` (fake IB sysfs) and `make test-nvlink` (fake DCGM source; needs cgo
-but not DCGM, which go-dcgm loads at run time). CI runs all three on linux/amd64 and linux/arm64 and
-builds the no-cgo binaries for both.
+but not DCGM, which go-dcgm loads at run time). CI runs all three on linux/amd64 and linux/arm64.
+
+Every build has an amd64 and an arm64 target (O10): `make build-linux-arm64` (Ethernet; Jetson, Pi),
+`build-linux-ib-arm64`, `build-linux-nvidia-arm64` and `build-linux-full-arm64` (Grace Hopper; cgo, so
+build them on an arm64 machine), and `rust-arm64` for the Rust collector. The Ethernet, InfiniBand and
+Rust builds are static. CI builds all of them on an amd64 and an arm64 machine and runs the Ethernet
+builds for 3 s on each (`make smoke BIN=...` does the same by hand).
 
 ## JSONL output, roots and replay (AI-Century fork)
 
