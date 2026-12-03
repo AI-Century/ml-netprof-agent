@@ -1,4 +1,4 @@
-.PHONY: build-darwin build-linux build-linux-ib build-linux-nvidia build-linux-full build-linux-arm64 build-linux-ib-arm64 test test-linux-ib vet-linux-ib vet-linux-nvidia
+.PHONY: build-darwin build-linux build-linux-ib build-linux-nvidia build-linux-full build-linux-arm64 build-linux-ib-arm64 test test-linux-ib test-nvlink vet-linux-ib vet-linux-nvidia
 
 # Build native macOS binary (for local dev/testing on macOS)
 build-darwin:
@@ -20,7 +20,7 @@ build-linux-arm64:
 build-linux-ib-arm64:
 	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags infiniband -o bin/agent-linux-ib-arm64 ./cmd/agent
 
-# Linux: Ethernet + NVLink/DCGM (requires CGO_ENABLED=1 and DCGM headers)
+# Linux: Ethernet + NVLink/DCGM (requires CGO_ENABLED=1; go-dcgm loads libdcgm at run time)
 build-linux-nvidia:
 	CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build -tags nvlink -o bin/agent-linux-nvidia ./cmd/agent
 
@@ -35,6 +35,10 @@ test:
 # Run unit tests including the infiniband-tagged ones (Linux only; fake sysfs, no HCA needed)
 test-linux-ib:
 	go test -tags infiniband ./...
+
+# Run the nvlink-tagged tests (Linux, cgo; fake DCGM source, no GPU or DCGM install needed)
+test-nvlink:
+	CGO_ENABLED=1 go test -tags "infiniband nvlink" ./...
 
 # Compile-check infiniband-tagged files without running (needs GOOS=linux)
 vet-linux-ib:

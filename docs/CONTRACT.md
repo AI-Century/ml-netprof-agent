@@ -169,6 +169,14 @@ per line, keys in exactly this order, no spaces:
   re-read them from offset 0; a port is dropped on its first failed read, and
   ports are looked for again on the scrape after a failure and at least every
   30 s, so an added port appears within 30 s. [I01–I07, I09, I10]
+- NVLink and PCIe via DCGM (Go, build tag `nvlink`): each scrape asks DCGM
+  for the latest value of each watched field on each GPU, in one call, and
+  emits `ml_nvlink_bandwidth_kbps` and the PCIe series from it. A value with
+  an error status or one of DCGM's blank sentinels (blank, not found, not
+  supported, not permitted) is skipped. DCGM refreshes the fields every
+  `nvlink.watch_interval_ms` (default 1000, at least 100; the original left
+  DCGM's 30 s default), so a value is at most that old. The Rust collector has
+  no DCGM path and ignores the `nvlink` keys. [D01–D09]
 
 ## 7. Replay mode (for tests)
 

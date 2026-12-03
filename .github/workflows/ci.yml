@@ -1,9 +1,10 @@
 # Added in the AI-Century fork: hardware-free tests for the Go agent and the
 # Rust collector (rust/), the Go/Rust conformance suite run against a no-cgo
 # Go build and a static musl Rust build on amd64 and arm64, and no-cgo Go
-# builds on every pull request. The nvlink (DCGM, cgo) build
-# is not run here because it needs DCGM headers. Test names and results are
-# written to each run's Summary page.
+# builds on every pull request. The nvlink (DCGM, cgo) tests run against a
+# fake DCGM source; go-dcgm loads libdcgm at run time, so no GPU or DCGM
+# install is needed. Test names and results are written to each run's
+# Summary page.
 name: ci
 
 on:
@@ -39,6 +40,7 @@ jobs:
         run: |
           go vet ./...
           go vet -tags infiniband ./...
+          CGO_ENABLED=1 go vet -tags "infiniband nvlink" ./...
       - name: test
         run: |
           go test -race -count=1 -json ./... > test.json || true
@@ -47,6 +49,10 @@ jobs:
         run: |
           go test -race -count=1 -json -tags infiniband ./... > test-ib.json || true
           python3 scripts/ci/gotest_summary.py test-ib.json "go test -tags infiniband (${{ matrix.arch }})"
+      - name: test (nvlink tag, cgo, fake DCGM)
+        run: |
+          CGO_ENABLED=1 go test -race -count=1 -json -tags "infiniband nvlink" ./... > test-nv.json || true
+          python3 scripts/ci/gotest_summary.py test-nv.json "go test -tags infiniband,nvlink (${{ matrix.arch }})"
 
   conformance:
     name: conformance (${{ matrix.arch }})

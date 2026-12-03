@@ -13,7 +13,7 @@ import (
 func Register(reg *prometheus.Registry, cfg *config.Config, provider netio.NetworkStatsProvider) {
 	reg.MustRegister(
 		NewNetIOCollector(provider, cfg.Network.IncludeInterfaces),
-		NewNVLinkCollector(cfg.NVLink.DCGMHostengine),
-		NewPCIeCollector(),
+		NewNVLinkCollector(cfg.NVLink.DCGMHostengine, cfg.NVLink.WatchInterval()),
+		NewPCIeCollector(cfg.NVLink.WatchInterval()),
 	)
 }

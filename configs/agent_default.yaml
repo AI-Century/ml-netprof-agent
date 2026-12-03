@@ -16,6 +16,9 @@ nvlink:
   # Required when compiled with -tags nvlink.
   # The agent exits loudly at startup if DCGM is unavailable.
   dcgm_hostengine: ""
+  # How often DCGM refreshes the NVLink and PCIe fields, in ms (at least 100).
+  # /metrics serves the newest refreshed value. DCGM's own default is 30 s.
+  watch_interval_ms: 1000
 
 sampler:
   # Fixed-rate sampler (AI-Century fork). NIC counters are read at this rate on

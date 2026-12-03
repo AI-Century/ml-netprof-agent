@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Microbenchmarks B01-B07 for the Go fork, the Rust collector and the
+# Microbenchmarks B01-B09 for the Go fork, the Rust collector and the
 # original agent, on the shared fixtures, with one Markdown report.
 #
 #   bench/micro.sh [--out DIR] [--count N] [--benchtime T] [--base DIR] [--gate]
@@ -32,8 +32,16 @@ build_side() { # side dir
   local side="$1" dir="$2" pkg tags
   for pkg in netio sampler jsonl collector; do
     grep -qs "func Benchmark" "$dir"/internal/$pkg/*_test.go || continue
-    tags=""; [ "$pkg" = collector ] && tags="-tags infiniband"
-    (cd "$dir" && go test $tags -c -o "$out/bin/$side-$pkg" ./internal/$pkg)
+    tags=""; cgo=""
+    if [ "$pkg" = collector ]; then
+      tags="-tags infiniband"
+      # The DCGM benchmarks (B09) need the nvlink tag, which needs cgo; go-dcgm
+      # loads libdcgm at run time, so no GPU or DCGM install is needed to build.
+      if grep -qs "func BenchmarkNVLink" "$dir"/internal/collector/*_test.go; then
+        tags="-tags infiniband,nvlink"; cgo=1
+      fi
+    fi
+    (cd "$dir" && env ${cgo:+CGO_ENABLED=1} go test $tags -c -o "$out/bin/$side-$pkg" ./internal/$pkg)
   done
 }
 build_side head "$repo"

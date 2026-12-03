@@ -3,7 +3,6 @@
 package collector
 
 import (
-	"fmt"
 	"log"
 	"time"
 
@@ -24,30 +23,37 @@ var pcieFieldDirection = map[dcgm.Short]string{
 // PCIeCollector collects per-GPU PCIe bandwidth via DCGM profiling fields
 // (DCGM_FI_PROF_PCIE_TX/RX_BYTES, field IDs 1009/1010).
 // Metrics are Gauges (bytes/s current rate). Shares the DCGM session
-// initialised by NVLinkCollector — do not call dcgm.Init again.
+// initialised by NVLinkCollector — do not call dcgm.Init again. Reads the
+// latest value per GPU and field each scrape, as NVLinkCollector does (O5).
 type PCIeCollector struct {
-	gpuGroup   dcgm.GroupHandle
-	fieldGroup dcgm.FieldHandle
-	bwDesc     *prometheus.Desc
+	src      dcgmSource
+	entities []dcgm.GroupEntityPair
+	bwDesc   *prometheus.Desc
 }
 
 // NewPCIeCollector creates a PCIeCollector using an already-initialised DCGM
-// session. Must be called after dcgm.Init() (i.e. after NewNVLinkCollector).
-func NewPCIeCollector() *PCIeCollector {
-	fieldGroup, err := dcgm.FieldGroupCreate("ml_pcie_bw", pcieFields)
+// session, refreshing the fields every watchInterval
+// (DefaultDCGMWatchInterval if zero). Must be called after dcgm.Init()
+// (i.e. after NewNVLinkCollector).
+func NewPCIeCollector(watchInterval time.Duration) *PCIeCollector {
+	if watchInterval <= 0 {
+		watchInterval = DefaultDCGMWatchInterval
+	}
+	if _, err := watchFields("ml_pcie_bw", pcieFields, watchInterval); err != nil {
+		log.Fatalf("pcie: watching PCIe fields failed: %v", err)
+	}
+	entities, err := gpuEntities()
 	if err != nil {
-		log.Fatalf("pcie: FieldGroupCreate failed: %v", err)
+		log.Fatalf("pcie: listing GPUs failed: %v", err)
 	}
+	return newPCIeCollector(dcgmLive{}, entities)
+}
 
-	gpuGroup := dcgm.GroupAllGPUs()
-
-	if err := dcgm.WatchFieldsWithGroup(fieldGroup, gpuGroup); err != nil {
-		log.Fatalf("pcie: WatchFieldsWithGroup failed: %v", err)
-	}
-
+// newPCIeCollector builds a collector over src without touching DCGM.
+func newPCIeCollector(src dcgmSource, entities []dcgm.GroupEntityPair) *PCIeCollector {
 	return &PCIeCollector{
-		gpuGroup:   gpuGroup,
-		fieldGroup: fieldGroup,
+		src:      src,
+		entities: entities,
 		bwDesc: prometheus.NewDesc(
 			"ml_pcie_bandwidth_bytes_per_sec",
 			"Current PCIe bandwidth in bytes/s per GPU (DCGM profiling field).",
@@ -63,36 +69,26 @@ func (c *PCIeCollector) Describe(ch chan<- *prometheus.Desc) {
 }
 
 func (c *PCIeCollector) Collect(ch chan<- prometheus.Metric) {
-	values, _, err := dcgm.GetValuesSince(c.gpuGroup, c.fieldGroup, time.Time{})
+	if len(c.entities) == 0 {
+		return
+	}
+	values, err := c.src.Latest(c.entities, pcieFields)
 	if err != nil {
 		return
 	}
-
-	type valueKey struct {
-		entityID uint
-		fieldID  dcgm.Short
-	}
-	latest := make(map[valueKey]dcgm.FieldValue_v2, len(values))
-	for _, v := range values {
-		if v.Status != 0 {
+	for i := range values {
+		v := &values[i]
+		direction, ok := pcieFieldDirection[v.FieldID]
+		if !ok {
 			continue
 		}
-		k := valueKey{v.EntityID, v.FieldID}
-		if existing, ok := latest[k]; !ok || v.TS > existing.TS {
-			latest[k] = v
-		}
-	}
-
-	for k, v := range latest {
-		direction, ok := pcieFieldDirection[k.fieldID]
+		n, ok := dcgmNumber(v)
 		if !ok {
 			continue
 		}
 		ch <- prometheus.MustNewConstMetric(
-			c.bwDesc, prometheus.GaugeValue,
-			float64(v.Int64()),
-			fmt.Sprintf("%d", k.entityID),
-			direction,
+			c.bwDesc, prometheus.GaugeValue, n,
+			idLabel(v.EntityID), direction,
 		)
 	}
 }
