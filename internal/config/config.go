@@ -13,6 +13,7 @@ type Config struct {
 	Network    NetworkConfig    `mapstructure:"network"`
 	Infiniband InfinibandConfig `mapstructure:"infiniband"`
 	NVLink     NVLinkConfig     `mapstructure:"nvlink"`
+	Sampler    SamplerConfig    `mapstructure:"sampler"`
 }
 
 // AgentConfig controls the HTTP listener.
@@ -43,6 +44,14 @@ type NVLinkConfig struct {
 	DCGMHostengine string `mapstructure:"dcgm_hostengine"`
 }
 
+// SamplerConfig controls the fixed-rate sampler (added in the AI-Century
+// fork, O1). NIC counters are read at RateHz into a ring buffer holding
+// BufferSeconds of samples; /metrics serves the newest sample.
+type SamplerConfig struct {
+	RateHz        float64 `mapstructure:"rate_hz"`
+	BufferSeconds float64 `mapstructure:"buffer_seconds"`
+}
+
 // Load reads a YAML file at path and returns a Config with defaults applied
 // for any fields not present in the file.
 func Load(path string) (*Config, error) {
@@ -51,6 +60,8 @@ func Load(path string) (*Config, error) {
 	v.SetDefault("agent.listen_address", ":9100")
 	v.SetDefault("infiniband.sysfs_path", "/sys/class/infiniband")
 	v.SetDefault("nvlink.dcgm_hostengine", "")
+	v.SetDefault("sampler.rate_hz", 100)
+	v.SetDefault("sampler.buffer_seconds", 30)
 
 	v.SetConfigFile(path)
 	if err := v.ReadInConfig(); err != nil {

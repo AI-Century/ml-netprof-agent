@@ -1,0 +1,62 @@
+# Added in the AI-Century fork: hardware-free tests and no-cgo builds on
+# every pull request. The nvlink (DCGM, cgo) build is not run here because
+# it needs DCGM headers.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: gofmt
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then echo "needs gofmt:"; echo "$unformatted"; exit 1; fi
+      - name: vet
+        run: |
+          go vet ./...
+          go vet -tags infiniband ./...
+      - name: test
+        run: go test -race -count=1 ./...
+      - name: test (infiniband tag)
+        run: go test -race -count=1 -tags infiniband ./...
+
+  build:
+    name: build linux/${{ matrix.goarch }} ${{ matrix.tags || 'ethernet' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        goarch: [amd64, arm64]
+        tags: ["", infiniband]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: build (CGO_ENABLED=0)
+        env:
+          CGO_ENABLED: "0"
+          GOOS: linux
+          GOARCH: ${{ matrix.goarch }}
+        run: go build -tags "${{ matrix.tags }}" -o bin/agent ./cmd/agent

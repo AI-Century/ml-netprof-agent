@@ -16,3 +16,12 @@ nvlink:
   # Required when compiled with -tags nvlink.
   # The agent exits loudly at startup if DCGM is unavailable.
   dcgm_hostengine: ""
+
+sampler:
+  # Fixed-rate sampler (AI-Century fork). NIC counters are read at this rate on
+  # absolute monotonic deadlines, independent of the Prometheus scrape
+  # interval; /metrics serves the newest sample. Range (0, 10000]; the spec
+  # targets 100 Hz to 1 kHz. Override with -rate-hz.
+  rate_hz: 100
+  # Seconds of samples the in-memory ring buffer holds.
+  buffer_seconds: 30
