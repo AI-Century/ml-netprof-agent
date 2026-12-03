@@ -16,8 +16,12 @@ type fieldInfo struct {
 	direction string
 }
 
-// nvlinkAllFields is the combined TX+RX field list passed to FieldGroupCreate.
-// A100 SXM has 12 NVLink links (L0–L11).
+// nvlinkMaxLinks is the most NVLink links a GPU has (H100 SXM: 18; A100: 12).
+const nvlinkMaxLinks = 18
+
+// nvlinkAllFields is the combined TX+RX field list passed to FieldGroupCreate:
+// links L0–L17 in both directions. Until O6 only L0–L11 were watched, so an
+// H100's links 12–17 were never reported.
 var nvlinkAllFields []dcgm.Short
 
 // nvlinkFieldMeta maps each field ID to its link index and direction label.
@@ -37,6 +41,12 @@ func init() {
 		dcgm.DCGM_FI_DEV_NVLINK_TX_BANDWIDTH_L9,
 		dcgm.DCGM_FI_DEV_NVLINK_TX_BANDWIDTH_L10,
 		dcgm.DCGM_FI_DEV_NVLINK_TX_BANDWIDTH_L11,
+		dcgm.DCGM_FI_DEV_NVLINK_TX_BANDWIDTH_L12,
+		dcgm.DCGM_FI_DEV_NVLINK_TX_BANDWIDTH_L13,
+		dcgm.DCGM_FI_DEV_NVLINK_TX_BANDWIDTH_L14,
+		dcgm.DCGM_FI_DEV_NVLINK_TX_BANDWIDTH_L15,
+		dcgm.DCGM_FI_DEV_NVLINK_TX_BANDWIDTH_L16,
+		dcgm.DCGM_FI_DEV_NVLINK_TX_BANDWIDTH_L17,
 	}
 	rxFields := []dcgm.Short{
 		dcgm.DCGM_FI_DEV_NVLINK_RX_BANDWIDTH_L0,
@@ -51,6 +61,12 @@ func init() {
 		dcgm.DCGM_FI_DEV_NVLINK_RX_BANDWIDTH_L9,
 		dcgm.DCGM_FI_DEV_NVLINK_RX_BANDWIDTH_L10,
 		dcgm.DCGM_FI_DEV_NVLINK_RX_BANDWIDTH_L11,
+		dcgm.DCGM_FI_DEV_NVLINK_RX_BANDWIDTH_L12,
+		dcgm.DCGM_FI_DEV_NVLINK_RX_BANDWIDTH_L13,
+		dcgm.DCGM_FI_DEV_NVLINK_RX_BANDWIDTH_L14,
+		dcgm.DCGM_FI_DEV_NVLINK_RX_BANDWIDTH_L15,
+		dcgm.DCGM_FI_DEV_NVLINK_RX_BANDWIDTH_L16,
+		dcgm.DCGM_FI_DEV_NVLINK_RX_BANDWIDTH_L17,
 	}
 
 	nvlinkFieldMeta = make(map[dcgm.Short]fieldInfo, len(txFields)+len(rxFields))
@@ -74,11 +90,21 @@ func init() {
 // Before, each scrape pulled DCGM's sample buffer with GetValuesSince and
 // deduplicated it in a new map, and the fields were refreshed at the
 // library's default of every 30 s.
+//
+// Since O6 every link L0–L17 is watched, and the links each GPU actually has
+// come from DCGM's link status at start: a link DCGM reports as not
+// supported on that GPU is never emitted, whatever value DCGM returns for it.
 type NVLinkCollector struct {
 	cleanup  func()
 	src      dcgmSource
 	entities []dcgm.GroupEntityPair
-	bwDesc   *prometheus.Desc
+	// links[gpu] has bit i set when the GPU has link i (any state but not
+	// supported); bit gpu of listed is set when DCGM's link status listed
+	// the GPU at all. For a GPU it didn't list, every link with a real value
+	// is emitted, as before O6.
+	links  []uint32
+	listed uint64
+	bwDesc *prometheus.Desc
 }
 
 func newNVLinkDesc() *prometheus.Desc {
@@ -125,14 +151,50 @@ func NewNVLinkCollector(hostengine string, watchInterval time.Duration) *NVLinkC
 		cleanup()
 		log.Fatalf("nvlink: listing GPUs failed: %v", err)
 	}
-	c := newNVLinkCollector(dcgmLive{}, entities)
+	status, err := dcgm.GetNvLinkLinkStatus()
+	if err != nil {
+		log.Printf("nvlink: reading link status failed: %v; reporting every link that has a value", err)
+		status = nil
+	}
+	c := newNVLinkCollector(dcgmLive{}, entities, status)
 	c.cleanup = cleanup
 	return c
 }
 
 // newNVLinkCollector builds a collector over src without touching DCGM.
-func newNVLinkCollector(src dcgmSource, entities []dcgm.GroupEntityPair) *NVLinkCollector {
-	return &NVLinkCollector{src: src, entities: entities, bwDesc: newNVLinkDesc()}
+// status is DCGM's link status (nil if it gave none).
+func newNVLinkCollector(src dcgmSource, entities []dcgm.GroupEntityPair, status []dcgm.NvLinkStatus) *NVLinkCollector {
+	links, listed := linkMasks(status)
+	return &NVLinkCollector{src: src, entities: entities, links: links, listed: listed, bwDesc: newNVLinkDesc()}
+}
+
+// linkMasks turns DCGM's link status into one bit mask per GPU ID, and a mask
+// of the GPU IDs it listed. NVSwitch links, links past nvlinkMaxLinks and
+// GPU IDs past the label table are ignored. masks is nil when status has no
+// GPU links.
+func linkMasks(status []dcgm.NvLinkStatus) (masks []uint32, listed uint64) {
+	for _, l := range status {
+		if l.ParentType != dcgm.FE_GPU || l.Index >= nvlinkMaxLinks || l.ParentId >= uint(len(idLabels)) {
+			continue
+		}
+		if masks == nil {
+			masks = make([]uint32, len(idLabels))
+		}
+		listed |= 1 << l.ParentId
+		if l.State != dcgm.LS_NOT_SUPPORTED {
+			masks[l.ParentId] |= 1 << l.Index
+		}
+	}
+	return masks, listed
+}
+
+// hasLink reports whether GPU gpu has link i, as far as DCGM said at start.
+// A GPU DCGM didn't list counts as having every link.
+func (c *NVLinkCollector) hasLink(gpu uint, i int) bool {
+	if gpu >= uint(len(c.links)) || c.listed&(1<<gpu) == 0 {
+		return true
+	}
+	return c.links[gpu]&(1<<uint(i)) != 0
 }
 
 // Close releases the DCGM connection. Defer this in main() after construction.
@@ -159,7 +221,7 @@ func (c *NVLinkCollector) Collect(ch chan<- prometheus.Metric) {
 	for i := range values {
 		v := &values[i]
 		meta, ok := nvlinkFieldMeta[v.FieldID]
-		if !ok {
+		if !ok || !c.hasLink(v.EntityID, meta.linkIdx) {
 			continue
 		}
 		n, ok := dcgmNumber(v)

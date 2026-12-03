@@ -199,7 +199,10 @@ Linux host with a C compiler.
 | D07 | GPU and link index labels | Precomputed strings, the same as `strconv` gives | go (`TestD07…`) | CI | O5 |
 | D08 | Reading one value | No allocation (the value struct is over 4 KB; it is read through a pointer) | go (`TestD08…`) | CI | O5 |
 | D09 | `nvlink.watch_interval_ms` | Default 1000; below 100 refused at load; DCGM watches at that interval (the original left DCGM's 30 s default) | go (config test) | CI | O5 |
-| D10 | Real H100 / A100 under NCCL traffic | Values match `dcgmi dmon` within one watch interval | go | H100 | later |
+| D11 | All 18 links watched; values for links 12 and 17 | Reported (the original watched L0–L11 only, so an H100's links 12–17 were never reported) | go (`TestD11…`) | CI | O6 |
+| D12 | Link status says a GPU lacks a link (A100: links 12–17), but DCGM returns a plain 0 for it | Not reported; links that are down or disabled are still reported | go (`TestD12…`, `TestLinkMasks`) | CI | O6 |
+| D13 | DCGM gives no link status, or doesn't list a GPU | Every link with a real value is reported for that GPU, as in O5 | go (`TestD13…`) | CI | O6 |
+| D10 | Real H100 / A100 under NCCL traffic | Values match `dcgmi dmon` within one watch interval; an H100 shows 18 links per GPU and an A100 12 | go | H100 | later |
 
 ## I. InfiniBand sysfs
 
@@ -239,7 +242,7 @@ report lines them up.
 | B05 | `Tick/{small,large}`, `Stats/{small,large}` | One full sample (read + parse + transport + push), and read + parse + transport alone | ns/op, allocs/op |
 | B06 | `Encode` | JSONL encode of one sample | ns/op, allocs/op |
 | B07 | `IBCollect` | InfiniBand collect over the fake sysfs (Go, `-tags infiniband`) | ns/op, allocs/op |
-| B09 | `NVLinkCollect`, `PCIeCollect` | One scrape of 8 GPUs (all NVLink fields; both PCIe fields) from a fake DCGM source, so the agent's own cost (Go, `-tags nvlink`, cgo) | ns/op, allocs/op |
+| B09 | `NVLinkCollect`, `NVLinkCollectH100`, `PCIeCollect` | One scrape of 8 GPUs from a fake DCGM source: A100s (12 links; links 12–17 come back "not supported"), H100s (18 links), and both PCIe fields, so the agent's own cost (Go, `-tags nvlink`, cgo) | ns/op, allocs/op |
 | B08 | `Stats/{small,large}` on the original agent | gopsutil's read path at `bench/upstream/REF`, built in a worktree, for reference | ns/op, allocs/op |
 
 `bench/micro.sh` runs them all. In CI (`.github/workflows/bench.yml`) it runs
