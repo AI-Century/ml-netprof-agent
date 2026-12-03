@@ -58,6 +58,10 @@ Columns below:
 | P14 | `/proc/net/dev` missing at one step, present again later | That step: no rows, `read_errors` +1; sampling continues | conf | CI | now |
 | P15 | 1000 interfaces (container host with veths), file ≈ 120 KB | All parsed, file order kept | conf | CI | now |
 | P16 | File larger than the reader's initial buffer | Buffer grows, nothing truncated | both | CI | O2 |
+| P17 | The file is rewritten between reads, growing and shrinking | Each read sees the file as it is now (pread from offset 0 on the kept-open file) | both | CI | O2 |
+| P18 | File missing, then present; roots changed | The missing read fails; later reads reopen and succeed; a root change always reopens | both | CI | O2 |
+| P19 | The same parser reused across reads, interfaces churning, duplicates past the scan limit | Duplicates caught within a read only; name table stays bounded | both | CI | O2 |
+| P20 | Read + parse of a 1000-interface file, after one warm-up read | Zero allocations | both | CI | O2 |
 | P17 | Empty file (header only, or zero bytes) | Sample stored with no interfaces; no rows; no error | conf | CI | now |
 | P18 | Non-UTF-8 and control bytes in a name | Escaped as `\u00XX` in JSONL, identically | conf | CI | now |
 | P19 | Name containing `"` and `\` | Escaped `\"` and `\\` | conf | CI | now |

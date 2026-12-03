@@ -1,8 +1,12 @@
 //! /proc/net/dev parsing and /sys metadata (docs/CONTRACT.md §1, §2).
 //! Ports internal/netio/procnetdev.go, sysfs.go and procprovider.go.
 
+use std::collections::HashSet;
 use std::fmt;
+use std::fs::File;
+use std::hash::{BuildHasherDefault, Hasher};
 use std::io;
+use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 
 /// Longest interface name the kernel allows (IFNAMSIZ 16 with the NUL).
@@ -120,23 +124,37 @@ fn trim_space(mut b: &[u8]) -> &[u8] {
 
 /// Parses one data line (without its '\n') into the name and the four
 /// counters we keep: rx bytes, rx packets, tx bytes, tx packets.
+///
+/// One pass over the fields: each must be a decimal u64 (the first 16 are
+/// checked, the rest ignored). Up to 19 digits cannot overflow, so only
+/// longer fields pay for checked arithmetic.
 pub fn parse_line(line: &[u8]) -> Option<(Name, [u64; 4])> {
     let colon = line.iter().rposition(|&c| c == b':')?;
     let name = Name::new(trim_space(&line[..colon]))?;
     let mut vals = [0u64; FIELDS];
-    let mut n = 0;
-    for field in line[colon + 1..]
-        .split(|&c| is_space(c))
-        .filter(|f| !f.is_empty())
-    {
-        if n == FIELDS {
-            break;
+    let mut i = colon + 1;
+    for val in vals.iter_mut() {
+        while i < line.len() && is_space(line[i]) {
+            i += 1;
         }
-        vals[n] = parse_u64(field)?;
-        n += 1;
-    }
-    if n < FIELDS {
-        return None;
+        if i == line.len() {
+            return None;
+        }
+        let start = i;
+        let mut v: u64 = 0;
+        while i < line.len() && !is_space(line[i]) {
+            let d = line[i].wrapping_sub(b'0');
+            if d > 9 {
+                return None;
+            }
+            v = if i - start < 19 {
+                v * 10 + u64::from(d)
+            } else {
+                v.checked_mul(10)?.checked_add(u64::from(d))?
+            };
+            i += 1;
+        }
+        *val = v;
     }
     Some((name, [vals[0], vals[1], vals[8], vals[9]]))
 }
@@ -147,48 +165,105 @@ fn has_prefix(name: &Name, include: &[Vec<u8>]) -> bool {
 
 /// Parses /proc/net/dev per the contract into `out` (cleared first), with
 /// transport left Unknown. Returns how many data lines were rejected.
+/// A one-shot wrapper around [`Parser`].
 pub fn parse_proc_net_dev(data: &[u8], include: &[Vec<u8>], out: &mut Vec<InterfaceStat>) -> usize {
-    out.clear();
-    let mut malformed = 0;
-    let mut rest = data;
-    let mut line_no = 0;
-    while !rest.is_empty() {
-        line_no += 1;
-        let Some(nl) = rest.iter().position(|&c| c == b'\n') else {
-            if line_no > 2 && !trim_space(rest).is_empty() {
-                malformed += 1; // unterminated last line: a truncated read
+    Parser::default().parse(data, include, out)
+}
+
+/// Below this many kept interfaces a duplicate check scans them; above it,
+/// a set is faster.
+const LINEAR_DUP_CHECK: usize = 16;
+
+/// Parses /proc/net/dev repeatedly without allocating once its set has grown
+/// to the number of interfaces (O2). Duplicate names are found in O(1) with
+/// a set instead of scanning every interface kept so far.
+#[derive(Default)]
+pub struct Parser {
+    seen: HashSet<Name, BuildHasherDefault<NameHasher>>,
+}
+
+impl Parser {
+    /// Parses into `out` (cleared first); the rules are [`parse_proc_net_dev`]'s.
+    pub fn parse(
+        &mut self,
+        data: &[u8],
+        include: &[Vec<u8>],
+        out: &mut Vec<InterfaceStat>,
+    ) -> usize {
+        out.clear();
+        self.seen.clear();
+        let mut malformed = 0;
+        let mut rest = data;
+        let mut line_no = 0;
+        while !rest.is_empty() {
+            line_no += 1;
+            let Some(nl) = rest.iter().position(|&c| c == b'\n') else {
+                if line_no > 2 && !trim_space(rest).is_empty() {
+                    malformed += 1; // unterminated last line: a truncated read
+                }
+                break;
+            };
+            let line = &rest[..nl];
+            rest = &rest[nl + 1..];
+            if line_no <= 2 || trim_space(line).is_empty() {
+                continue;
             }
-            break;
-        };
-        let line = &rest[..nl];
-        rest = &rest[nl + 1..];
-        if line_no <= 2 || trim_space(line).is_empty() {
-            continue;
+            let Some((name, [rxb, rxp, txb, txp])) = parse_line(line) else {
+                malformed += 1;
+                continue;
+            };
+            if name.as_bytes() == b"lo" || name.as_bytes() == b"lo0" {
+                continue;
+            }
+            if !include.is_empty() && !has_prefix(&name, include) {
+                continue;
+            }
+            // Scan while few are kept; past that, switch to the set.
+            let dup = if self.seen.is_empty() && out.len() < LINEAR_DUP_CHECK {
+                out.iter().any(|s| s.name == name)
+            } else {
+                if self.seen.is_empty() {
+                    self.seen.extend(out.iter().map(|s| s.name));
+                }
+                !self.seen.insert(name)
+            };
+            if dup {
+                malformed += 1;
+                continue;
+            }
+            out.push(InterfaceStat {
+                name,
+                transport: Transport::Unknown,
+                rx_bytes: rxb,
+                rx_packets: rxp,
+                tx_bytes: txb,
+                tx_packets: txp,
+            });
         }
-        let Some((name, [rxb, rxp, txb, txp])) = parse_line(line) else {
-            malformed += 1;
-            continue;
-        };
-        if name.as_bytes() == b"lo" || name.as_bytes() == b"lo0" {
-            continue;
-        }
-        if !include.is_empty() && !has_prefix(&name, include) {
-            continue;
-        }
-        if out.iter().any(|s| s.name == name) {
-            malformed += 1;
-            continue;
-        }
-        out.push(InterfaceStat {
-            name,
-            transport: Transport::Unknown,
-            rx_bytes: rxb,
-            rx_packets: rxp,
-            tx_bytes: txb,
-            tx_packets: txp,
-        });
+        malformed
     }
-    malformed
+}
+
+/// FNV-1a over a name's bytes: names are short and not attacker-chosen in a
+/// way that matters here, so a simple hash beats SipHash.
+pub struct NameHasher(u64);
+
+impl Default for NameHasher {
+    fn default() -> Self {
+        NameHasher(0xcbf2_9ce4_8422_2325)
+    }
+}
+
+impl Hasher for NameHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 ^= u64::from(b);
+            self.0 = self.0.wrapping_mul(0x0100_0000_01b3);
+        }
+    }
 }
 
 fn class_net(sys_root: &Path, name: &Name) -> PathBuf {
@@ -250,40 +325,115 @@ pub trait Source {
     }
 }
 
+/// The read buffer's first size; it doubles until the file fits (P16).
+pub const PROC_BUF_INITIAL: usize = 4096;
+
 /// Reads <proc_root>/net/dev and detects transport under <sys_root>.
+///
+/// O2: the file is opened once and re-read with pread from offset 0 into a
+/// buffer kept between reads, which grows when the file outgrows it; the
+/// parse reuses a [`Parser`] and the caller's Vec, so a read allocates
+/// nothing once warmed up.
 pub struct ProcProvider {
     proc_root: PathBuf,
     sys_root: PathBuf,
+    path: PathBuf,
+    file: Option<File>,
+    buf: Vec<u8>,
+    buf_initial: usize,
+    parser: Parser,
     malformed: u64,
 }
 
 impl ProcProvider {
     pub fn new(proc_root: impl Into<PathBuf>, sys_root: impl Into<PathBuf>) -> Self {
+        Self::with_buffer(proc_root, sys_root, PROC_BUF_INITIAL)
+    }
+    /// A provider whose read buffer starts at `initial` bytes (tests use a
+    /// small one to exercise growth).
+    pub fn with_buffer(
+        proc_root: impl Into<PathBuf>,
+        sys_root: impl Into<PathBuf>,
+        initial: usize,
+    ) -> Self {
+        let proc_root = proc_root.into();
         ProcProvider {
-            proc_root: proc_root.into(),
+            path: proc_root.join("net").join("dev"),
+            proc_root,
             sys_root: sys_root.into(),
+            file: None,
+            buf: Vec::new(),
+            buf_initial: initial.max(1),
+            parser: Parser::default(),
             malformed: 0,
         }
     }
+    /// Points the provider at another tree. The file is reopened on the
+    /// next read even if the roots are unchanged, so a replaced file is
+    /// never read through a stale descriptor.
     pub fn set_roots(&mut self, proc_root: PathBuf, sys_root: PathBuf) {
+        self.path = proc_root.join("net").join("dev");
         self.proc_root = proc_root;
         self.sys_root = sys_root;
+        self.file = None;
     }
     pub fn sys_root(&self) -> &Path {
         &self.sys_root
+    }
+    pub fn proc_root(&self) -> &Path {
+        &self.proc_root
+    }
+
+    /// Reads the whole file through the kept-open descriptor. A failed read
+    /// drops the descriptor, so the next read opens the file again (P14).
+    pub fn read(&mut self) -> io::Result<&[u8]> {
+        let n = self.fill()?;
+        Ok(&self.buf[..n])
+    }
+
+    fn fill(&mut self) -> io::Result<usize> {
+        if self.file.is_none() {
+            self.file = Some(File::open(&self.path)?);
+        }
+        if self.buf.is_empty() {
+            self.buf.resize(self.buf_initial, 0);
+        }
+        let mut off = 0;
+        loop {
+            let f = self.file.as_ref().expect("opened above");
+            match f.read_at(&mut self.buf[off..], off as u64) {
+                Ok(0) => return Ok(off),
+                Ok(n) => {
+                    off += n;
+                    if off == self.buf.len() {
+                        // Full: the file may be longer (P16).
+                        let len = self.buf.len();
+                        self.buf.resize(2 * len, 0);
+                    }
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) => {
+                    self.file = None;
+                    return Err(e);
+                }
+            }
+        }
     }
 }
 
 impl Source for ProcProvider {
     fn stats(&mut self, include: &[Vec<u8>], out: &mut Vec<InterfaceStat>) -> io::Result<()> {
-        let data = std::fs::read(self.proc_root.join("net").join("dev"))?;
-        let mut parsed = Vec::new();
-        self.malformed += parse_proc_net_dev(&data, include, &mut parsed) as u64;
-        for s in parsed.iter_mut() {
+        let n = match self.fill() {
+            Ok(n) => n,
+            Err(e) => {
+                out.clear();
+                return Err(e);
+            }
+        };
+        self.malformed += self.parser.parse(&self.buf[..n], include, out) as u64;
+        for s in out.iter_mut() {
             s.transport = detect_transport(&self.sys_root, &s.name);
         }
-        out.clear();
-        out.extend_from_slice(&parsed);
         Ok(())
     }
     fn malformed(&self) -> u64 {

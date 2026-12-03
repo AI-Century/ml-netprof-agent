@@ -42,6 +42,13 @@ reader, Go or Rust, baseline or optimized, applies these rules.
 11. If the file cannot be opened or read at all, the whole read fails: no
     sample is stored and `read_errors` goes up by one. [P14]
 12. Interfaces keep the order the file lists them in. [P15]
+13. A reader may keep the file open between reads and re-read it from offset
+    0 each time, with a buffer that grows until the whole file fits (O2). It
+    reopens the file after a failed read and whenever its roots change. On
+    procfs the file cannot be deleted or replaced, so a kept-open descriptor
+    always reads the current table; a regular file deleted or replaced by
+    rename behind it would keep being read until the next failed read or
+    root change. [P16–P20]
 
 The original agent used gopsutil, which indexes `fields[12]` without checking
 the length and so **panics** on a line with fewer than 13 fields, and fails

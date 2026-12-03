@@ -58,7 +58,17 @@ fn p08_short_line_rejected_not_panicking() {
 
 #[test]
 fn p09_numbers() {
-    for bad_field in ["-5", "+5", "0x10", "1_000", "1e3", "18446744073709551616"] {
+    for bad_field in [
+        "-5",
+        "+5",
+        "0x10",
+        "1_000",
+        "1e3",
+        "18446744073709551616",
+        "99999999999999999999",
+        "184467440737095516150",
+        "1:",
+    ] {
         let (v, bad) = parse(
             &format!("eth0: {bad_field} 2 0 0 0 0 0 0 3 4 0 0 0 0 0 0\n"),
             &[],
@@ -70,6 +80,12 @@ fn p09_numbers() {
         &[],
     );
     assert_eq!((v[0].rx_bytes, v[0].rx_packets), (u64::MAX, 123));
+    // Long runs of leading zeros take the checked path and still parse.
+    let (v, _) = parse(
+        "eth0: 0000000000000000000000042 00000000000000000001 0 0 0 0 0 0 3 4 0 0 0 0 0 0\n",
+        &[],
+    );
+    assert_eq!((v[0].rx_bytes, v[0].rx_packets), (42, 1));
 }
 
 #[test]
@@ -151,4 +167,84 @@ fn tempdir(tag: &str) -> std::path::PathBuf {
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d
+}
+
+// O2 read path: kept-open file, pread, growing buffer, reused Parser.
+
+fn many_lines(n: usize, rx: usize) -> String {
+    let mut s = String::from(HEADER);
+    for i in 0..n {
+        s += &format!("  veth{i:05}: {} 2 0 0 0 0 0 0 3 4 0 0 0 0 0 0\n", rx + i);
+    }
+    s
+}
+
+fn write_proc(root: &Path, body: &str) {
+    std::fs::create_dir_all(root.join("net")).unwrap();
+    std::fs::write(root.join("net").join("dev"), body).unwrap();
+}
+
+#[test]
+fn p16_buffer_grows() {
+    let d = tempdir("p16");
+    let body = many_lines(1000, 7);
+    write_proc(&d.join("proc"), &body);
+    let mut p = ProcProvider::with_buffer(d.join("proc"), d.join("sys"), 16);
+    let mut got = Vec::new();
+    p.stats(&[], &mut got).unwrap();
+    let mut want = Vec::new();
+    assert_eq!(parse_proc_net_dev(body.as_bytes(), &[], &mut want), 0);
+    assert_eq!(got.len(), 1000);
+    assert_eq!(got, want);
+}
+
+#[test]
+fn p17_rereads_changed_file() {
+    let d = tempdir("p17");
+    let mut p = ProcProvider::new(d.join("proc"), d.join("sys"));
+    let mut out = Vec::new();
+    for n in [3usize, 200, 1, 50] {
+        write_proc(&d.join("proc"), &many_lines(n, n));
+        p.stats(&[], &mut out).unwrap();
+        assert_eq!(out.len(), n);
+        assert_eq!(out[0].rx_bytes, n as u64);
+    }
+}
+
+#[test]
+fn p18_missing_then_back() {
+    let d = tempdir("p18");
+    let mut p = ProcProvider::new(d.join("proc"), d.join("sys"));
+    let mut out = Vec::new();
+    assert!(p.stats(&[], &mut out).is_err());
+    write_proc(&d.join("proc"), &many_lines(2, 1));
+    p.stats(&[], &mut out).unwrap();
+    assert_eq!(out.len(), 2);
+    write_proc(&d.join("proc2"), &many_lines(5, 1));
+    p.set_roots(d.join("proc2"), d.join("sys"));
+    p.stats(&[], &mut out).unwrap();
+    assert_eq!(out.len(), 5);
+}
+
+#[test]
+fn p19_parser_reuse_and_duplicates_past_the_scan_limit() {
+    let mut parser = netprof::netio::Parser::default();
+    let mut out = Vec::new();
+    // 40 names (past the linear-scan limit), with a duplicate early and late.
+    let mut body = many_lines(40, 0);
+    body += "  veth00003: 9 9 0 0 0 0 0 0 9 9 0 0 0 0 0 0\n";
+    body += "  veth00039: 9 9 0 0 0 0 0 0 9 9 0 0 0 0 0 0\n";
+    for _ in 0..3 {
+        assert_eq!(parser.parse(body.as_bytes(), &[], &mut out), 2);
+        assert_eq!(out.len(), 40);
+        assert_eq!(out[3].rx_bytes, 3);
+        assert_eq!(out[39].rx_bytes, 39);
+    }
+    // A duplicate before the limit is caught by the scan.
+    let small = format!(
+        "{HEADER}  eth0: 1 2 0 0 0 0 0 0 3 4 0 0 0 0 0 0\n  eth0: 9 9 0 0 0 0 0 0 9 9 0 0 0 0 0 0\n"
+    );
+    assert_eq!(parser.parse(small.as_bytes(), &[], &mut out), 1);
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].rx_bytes, 1);
 }

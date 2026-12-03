@@ -97,6 +97,11 @@ func (s *source) roots(step string) (string, string) {
 }
 
 func (s *source) Stats(include []string) ([]netio.InterfaceStat, error) {
+	return s.StatsInto(include, nil)
+}
+
+// StatsInto is the path the sampler takes on a real host, so replay runs it.
+func (s *source) StatsInto(include []string, dst []netio.InterfaceStat) ([]netio.InterfaceStat, error) {
 	step := s.probe
 	if s.calls > 0 {
 		step = s.steps[s.calls-1]
@@ -106,7 +111,7 @@ func (s *source) Stats(include []string) ([]netio.InterfaceStat, error) {
 	if s.calls-1 == len(s.steps) {
 		s.cancel()
 	}
-	return s.p.Stats(include)
+	return s.p.StatsInto(include, dst)
 }
 
 func (s *source) Malformed() uint64 { return s.p.Malformed() }
