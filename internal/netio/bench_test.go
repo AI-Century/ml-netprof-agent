@@ -64,22 +64,22 @@ func BenchmarkParse(b *testing.B) {
 	}
 }
 
-// B03: transport detection for every interface in the file.
+// B03: setting every interface's transport for one read, as the provider
+// does it (O3: from the cache, detected once per interface).
 func BenchmarkTransport(b *testing.B) {
 	for _, size := range benchSizes {
 		root := filepath.Join(benchFixtures(b), size)
-		data, err := os.ReadFile(filepath.Join(root, "proc", "net", "dev"))
+		p := NewProcProvider(filepath.Join(root, "proc"), filepath.Join(root, "sys"))
+		stats, err := p.StatsInto(nil, nil)
 		if err != nil {
 			b.Fatal(err)
 		}
-		stats, _ := ParseProcNetDev(data, nil)
-		sys := filepath.Join(root, "sys")
 		b.Run(size, func(b *testing.B) {
 			b.ReportAllocs()
 			for i := 0; i < b.N; i++ {
-				for j := range stats {
-					stats[j].Transport = DetectTransport(sys, stats[j].Name)
-				}
+				p.mu.Lock()
+				p.applyTransport(stats)
+				p.mu.Unlock()
 			}
 		})
 	}

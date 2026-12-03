@@ -1,7 +1,7 @@
 //! P20 (docs/TESTING.md): reading and parsing /proc/net/dev allocate
 //! nothing once the provider has warmed up (O2).
 
-use netprof::netio::{Parser, ProcProvider};
+use netprof::netio::{Parser, ProcProvider, Source};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
@@ -52,6 +52,31 @@ fn p20_read_and_parse_do_not_allocate() {
         ALLOCS.with(|c| c.get()) - before,
         0,
         "read + parse allocated"
+    );
+    assert_eq!(out.len(), 1000);
+}
+
+#[test]
+fn s12_full_read_with_cached_transport_does_not_allocate() {
+    let d = std::env::temp_dir().join(format!("netprof-test-s12-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(d.join("proc/net")).unwrap();
+    let mut body = String::from("Inter-|\n face |\n");
+    for i in 0..1000 {
+        body += &format!("  veth{i:05}: {i} 2 0 0 0 0 0 0 3 4 0 0 0 0 0 0\n");
+    }
+    std::fs::write(d.join("proc/net/dev"), body).unwrap();
+    let mut p = ProcProvider::new(d.join("proc"), d.join("sys"));
+    let mut out = Vec::new();
+    p.stats(&[], &mut out).unwrap();
+    let before = ALLOCS.with(|c| c.get());
+    for _ in 0..50 {
+        p.stats(&[], &mut out).unwrap();
+    }
+    assert_eq!(
+        ALLOCS.with(|c| c.get()) - before,
+        0,
+        "a full read allocated"
     );
     assert_eq!(out.len(), 1000);
 }

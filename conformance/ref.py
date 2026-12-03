@@ -170,14 +170,23 @@ def run(sc, steps, collector="ref", version="0"):
     cap = max(2, int(rate * buf + 0.5))
     malformed = 0
 
+    # Transport is detected when an interface is first seen, or seen again
+    # after missing from a successful read, and kept while it stays present
+    # (CONTRACT.md §2, O3). A failed read changes nothing.
+    cached, present = {}, set()
+
     def read(step):
-        nonlocal malformed
+        nonlocal malformed, present
         st = steps[step]
         if st["proc"] is None:
             return None
         rows, bad = parse_proc_net_dev(st["proc"], include)
         malformed += bad
-        return [(n, rb, rp, tb, tp, transport(n, st["sys"])) for n, rb, rp, tb, tp in rows]
+        for n, *_ in rows:
+            if n not in present or n not in cached:
+                cached[n] = transport(n, st["sys"])
+        present = {r[0] for r in rows}
+        return [(n, rb, rp, tb, tp, cached[n]) for n, rb, rp, tb, tp in rows]
 
     probe_step = sc.get("probe_step") or sc["steps"][0]
     probe = read(probe_step)

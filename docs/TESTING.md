@@ -80,7 +80,8 @@ Columns below:
 | S08 | `speed` file missing (virtual NIC, WiFi) | Not recorded | conf | CI | now |
 | S09 | `speed` = `garbage`, empty, `99999999999999999999` | Not recorded, no error | conf | CI | now |
 | S10 | Reading `speed` fails with EINVAL (real driver behaviour) | Not recorded | go, rust | CI (fault-injecting reader) | now |
-| S11 | Transport cached once; interface disappears then returns with a different device | Transport detected again on return | conf | CI | O3 |
+| S11 | Transport cached once; `device/infiniband` goes away while the interface stays (and a read fails); then the interface disappears for one read and returns with a different device | Cached value kept while present, failed read included; detected again on return (`s11a`, `s11b`) | both | CI | O3 |
+| S12 | A full read (read + parse + transport) of 1000 interfaces once every transport is cached | Zero allocations | both | CI | O3 |
 
 ## C. Counter values across samples
 

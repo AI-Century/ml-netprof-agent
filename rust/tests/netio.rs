@@ -248,3 +248,53 @@ fn p19_parser_reuse_and_duplicates_past_the_scan_limit() {
     assert_eq!(out.len(), 1);
     assert_eq!(out[0].rx_bytes, 1);
 }
+
+fn set_ib(sys: &Path, name: &str, on: bool) {
+    let d = sys.join("class/net").join(name).join("device/infiniband");
+    if on {
+        std::fs::create_dir_all(d).unwrap();
+    } else {
+        let _ = std::fs::remove_dir_all(d);
+    }
+}
+
+fn transport_of(p: &mut ProcProvider, name: &str) -> Option<Transport> {
+    let mut out = Vec::new();
+    p.stats(&[], &mut out).unwrap();
+    out.iter()
+        .find(|s| s.name.as_bytes() == name.as_bytes())
+        .map(|s| s.transport)
+}
+
+#[test]
+fn s11_transport_cached_while_present_detected_again_on_return() {
+    let d = tempdir("s11");
+    let (proc, sys) = (d.join("proc"), d.join("sys"));
+    let both = format!(
+        "{HEADER}  eth0: 1 1 0 0 0 0 0 0 1 1 0 0 0 0 0 0\n  eth2: 1 1 0 0 0 0 0 0 1 1 0 0 0 0 0 0\n"
+    );
+    let one = format!("{HEADER}  eth0: 1 1 0 0 0 0 0 0 1 1 0 0 0 0 0 0\n");
+    let mut p = ProcProvider::new(&proc, &sys);
+    write_proc(&proc, &both);
+    set_ib(&sys, "eth2", true);
+    assert_eq!(transport_of(&mut p, "eth2"), Some(Transport::Infiniband));
+    set_ib(&sys, "eth2", false);
+    assert_eq!(
+        transport_of(&mut p, "eth2"),
+        Some(Transport::Infiniband),
+        "cached while present"
+    );
+    // A failed read is not a disappearance.
+    p.set_roots(d.join("nowhere"), sys.clone());
+    assert!(p.stats(&[], &mut Vec::new()).is_err());
+    p.set_roots(proc.clone(), sys.clone());
+    assert_eq!(transport_of(&mut p, "eth2"), Some(Transport::Infiniband));
+    write_proc(&proc, &one);
+    assert_eq!(transport_of(&mut p, "eth2"), None);
+    write_proc(&proc, &both);
+    assert_eq!(
+        transport_of(&mut p, "eth2"),
+        Some(Transport::Ethernet),
+        "detected again on return"
+    );
+}

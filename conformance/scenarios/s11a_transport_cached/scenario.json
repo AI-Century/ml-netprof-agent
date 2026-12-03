@@ -1,0 +1,13 @@
+{
+ "description": "eth2's device/infiniband goes away while eth2 stays present, and a read fails: still infiniband.",
+ "tests": [
+  "S11"
+ ],
+ "rate_hz": 100,
+ "steps": [
+  "s0",
+  "s1",
+  "s2",
+  "s1"
+ ]
+}
