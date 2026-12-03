@@ -1,0 +1,245 @@
+# Test plan: Go agent and Rust collector
+
+Added in the AI-Century fork. This is the shared test suite for both
+implementations of the NIC collector, the edge cases it covers, and where each
+test runs. The behaviour being tested is written down in
+[CONTRACT.md](CONTRACT.md).
+
+## How the suite is built
+
+There are three layers, and every edge case lives in the cheapest layer that
+can check it.
+
+1. **Conformance scenarios** (`conformance/`): a recorded or synthetic
+   `/proc` and `/sys` tree per step, a `scenario.json`, and a golden JSONL and
+   `/metrics` result. Both binaries run each scenario in replay mode and must
+   produce the golden output byte for byte (JSONL) or series for series
+   (`/metrics`). Each scenario also carries a few hand-written expectations
+   (sample count, missed deadlines, one counter value) so the goldens are not
+   simply "whatever Go printed". This is the quality bar: **bit-for-bit
+   agreement on counters between Go, Rust and the golden file.**
+2. **Unit tests** in each language for things a scenario cannot reach:
+   allocation counts, concurrency, the real system clock, error paths inside a
+   single function.
+3. **Benchmarks** (`go test -bench`, criterion) on the same fixtures, compared
+   against the PR's base branch on the same CI runner.
+
+Hardware tests (real NICs, real traffic, GPUs) run on the homelab and the H100
+pair under the [benchmark protocol](#hardware-runs-homelab-and-h100); CI never
+claims hardware numbers.
+
+Columns below:
+
+- **Where**: `conf` = shared conformance scenario (runs against Go and Rust);
+  `go` / `rust` = unit test in that language; `both` = a unit test in each.
+- **Runs on**: `CI` (every PR, amd64 and arm64), `homelab`, `H100`.
+- **When**: `now` = in the first test PRs; `O2`, `O3`, ... = lands with that
+  optimization (the optimization must keep every earlier test green);
+  `later` = after the NIC path is at parity.
+
+## P. Parsing /proc/net/dev
+
+| ID | Case | Expected | Where | Runs on | When |
+|---|---|---|---|---|---|
+| P01 | Real Linux 6.x file, header plus `lo`, `eth0`, `ib0`, `docker0` | Header skipped, `lo` dropped, counters exact | conf | CI | now |
+| P02 | Kernel 3.x/4.x header spacing, names padded with spaces, wide counters that touch the `:` (`eth0:123`) | Same values as a normally spaced file | conf | CI | now |
+| P03 | Line with no `:` among valid lines | Line skipped, `malformed_lines` +1, others kept | conf | CI | now |
+| P04 | Name longer than 15 bytes; empty name (`   : 1 2 ...`) | Line rejected, counted | conf | CI | now |
+| P05 | Tabs, `\r\n` endings, `\v`/`\f` between fields | Parsed as whitespace | conf | CI | now |
+| P06 | 17+ fields (future kernel column) | First 16 used, line kept | conf | CI | now |
+| P07 | Last line cut off mid-number with no `\n` (truncated read) | Line rejected, counted; the cut number is never reported | conf | CI | now |
+| P08 | Line with 12 fields (the case that panics gopsutil) | Line rejected, counted, no crash | conf, go | CI | now |
+| P09 | Field is `-5`, `+5`, `0x10`, `1_000`, `1e3`, `18446744073709551616` (2⁶⁴), empty | Line rejected, counted | conf | CI | now |
+| P09b | Field is `18446744073709551615` (2⁶⁴−1), `0000123` | Accepted, exact value | conf | CI | now |
+| P10 | `include_interfaces: ["eth","ib"]` with `docker0`, `veth1a2b`, `ens5` present | Only `eth*`, `ib*` kept | conf | CI | now |
+| P11 | `lo` and `lo0` present, empty include list | Both dropped, all others kept | conf | CI | now |
+| P12 | Same name twice in one read | First kept, second rejected and counted | conf | CI | now |
+| P13 | One bad line among 3 good | 3 rows written for that sample | conf | CI | now |
+| P14 | `/proc/net/dev` missing at one step, present again later | That step: no rows, `read_errors` +1; sampling continues | conf | CI | now |
+| P15 | 1000 interfaces (container host with veths), file ≈ 120 KB | All parsed, file order kept | conf | CI | now |
+| P16 | File larger than the reader's initial buffer | Buffer grows, nothing truncated | both | CI | O2 |
+| P17 | Empty file (header only, or zero bytes) | Sample stored with no interfaces; no rows; no error | conf | CI | now |
+| P18 | Non-UTF-8 and control bytes in a name | Escaped as `\u00XX` in JSONL, identically | conf | CI | now |
+| P19 | Name containing `"` and `\` | Escaped `\"` and `\\` | conf | CI | now |
+
+## S. Interface metadata from /sys
+
+| ID | Case | Expected | Where | Runs on | When |
+|---|---|---|---|---|---|
+| S01 | `device/infiniband` present on an interface named `eth2` (IPoIB renamed) | `transport: infiniband` | conf | CI | now |
+| S02 | `ib0` with no sysfs entry at all | `infiniband` by prefix | conf | CI | now |
+| S03 | `efa0`, `eth0`, `enp1s0`, `wlan0`, `bond0` | `efa`, `ethernet`, `ethernet`, `unknown`, `unknown` | conf | CI | now |
+| S04 | `device/infiniband` is a dangling symlink | Treated as absent | both | CI | now |
+| S05 | Interface renamed mid-run (`eth0` disappears, `ens5` appears with same counters) | New name gets its own rows and transport; old name stops | conf | CI | now |
+| S06 | `speed` = `1000\n`, `400000`, `100000` | Recorded in `link_mbps` | conf | CI | now |
+| S07 | `speed` = `-1` (link down), `0` | Not recorded | conf | CI | now |
+| S08 | `speed` file missing (virtual NIC, WiFi) | Not recorded | conf | CI | now |
+| S09 | `speed` = `garbage`, empty, `99999999999999999999` | Not recorded, no error | conf | CI | now |
+| S10 | Reading `speed` fails with EINVAL (real driver behaviour) | Not recorded | go, rust | CI (fault-injecting reader) | now |
+| S11 | Transport cached once; interface disappears then returns with a different device | Transport detected again on return | conf | CI | O3 |
+
+## C. Counter values across samples
+
+Collectors pass counters through raw (CONTRACT §5). These scenarios check
+that nothing in either implementation "fixes", clamps or loses them, and that
+`compute-sweep fingerprint` can still see the event.
+
+| ID | Case | Expected | Where | Runs on | When |
+|---|---|---|---|---|---|
+| C01 | Counter steps 4294967200 → 100 (32-bit wraparound, armv7 or old driver) | Both values written exactly | conf | CI | now |
+| C02 | Counter steps 18446744073709551600 → 50 (64-bit wrap) | Both written exactly, no float rounding | conf | CI | now |
+| C03 | Counter resets to 0 (driver reload, `ip link set down/up` on some NICs) | Written exactly | conf | CI | now |
+| C04 | Jetson nvethernet glitch: counter jumps by exactly 2³² between two 10 ms samples on a 1000 Mbit/s link | Written raw; `link_mbps` present so analysis rejects it | conf | CI | now |
+| C05 | Delta faster than link speed that is not a 2³² multiple | Written raw | conf | CI | now |
+| C06 | Link speed unknown or 0 with a big jump | Written raw; no `link_mbps` entry | conf | CI | now |
+| C07 | O9 in the collector: deltas faster than link speed counted per device (`ml_net_counter_glitches_total`, a `glitch` meta line); raw values still written | Counter +1, values unchanged | conf | CI | O9 |
+| C08 | Values above 2⁵³ in `/metrics` (float64) | Same rounding in Go and Rust | conf | CI | now |
+| C09 | Interface appears mid-run (VF, tunnel) beyond the ring's +4 headroom | Rows correct; ring grows once | conf, both | CI | now |
+| C10 | Interface disappears mid-run | Its rows stop; others continue | conf | CI | now |
+
+## T. Timing
+
+Scenario timing runs on the fake clock, so lateness is exact and the
+expected counts are computed by hand in `scenario.json`.
+
+| ID | Case | Expected | Where | Runs on | When |
+|---|---|---|---|---|---|
+| T01 | 100 Hz, every wakeup on time, 10 samples | `mono_ns` spaced exactly 10 ms, `missed_deadlines` 0 | conf | CI | now |
+| T02 | One wakeup 4 ms late at 100 Hz | That sample stamped 4 ms late; next sample back on the 10 ms grid; 0 missed | conf | CI | now |
+| T03 | One wakeup 25 ms late at 100 Hz | 2 missed; the next read happens once, in the current slot; no burst of catch-up reads | conf | CI | now |
+| T04 | 2 s stall at 100 Hz | 200 missed, 1 degraded gap | conf | CI | now |
+| T05 | Gap exactly 150 ms, then 150 ms + 1 ns (degraded_gap 150 ms) | First not degraded, second degraded | conf | CI | now |
+| T06 | Read error at one step | Schedule unchanged; next sample on its own deadline | conf | CI | now |
+| T07 | Wall clock steps back 1 h after start | `t` keeps advancing with `mono_ns` | both | CI | now |
+| T08 | 3 Hz (period 333 333 333 ns) for 1000 samples; 7 Hz | Deadline k is exactly start + k × period; no accumulated drift | conf, both | CI | now |
+| T09 | Cancellation | Run returns within one period | both | CI | now |
+| T10 | `clock_nanosleep` interrupted (EINTR) | Same absolute deadline retried | go | CI | now |
+| T11 | Real clock, 100 Hz for 2 s on a CI runner | Runs, counts are reported; not gated (shared runners are noisy) | both | CI | now |
+| T12 | Highest sustained rate (< 0.1 % missed), jitter p50/p99 | Spec pass bars | bench | homelab, H100 | later |
+
+## R. Ring buffer
+
+| ID | Case | Expected | Where | Runs on | When |
+|---|---|---|---|---|---|
+| R01 | Push capacity + 3 samples | Oldest 3 overwritten, newest kept in order | both | CI | now |
+| R02 | Reader asks for samples after an overwritten one | Told exactly how many were lost | both | CI | now |
+| R03 | Latest before any push; capacity 0 or 1 asked for | No sample; capacity raised to 2 | both | CI | now |
+| R04 | Push with the interface count within the preallocated size | 0 allocations per push (Go `testing.AllocsPerRun`, Rust counting allocator) | both | CI | now |
+| R05 | One writer, readers draining concurrently | No data race (`go test -race`); Rust by construction | go | CI | now |
+| R06 | Writer falls behind on a tiny ring | `lost` line and `lost_samples` in JSONL match the overwritten count | conf | CI | now |
+
+## J. JSONL output
+
+| ID | Case | Expected | Where | Runs on | When |
+|---|---|---|---|---|---|
+| J01 | Every scenario | Go and Rust JSONL identical byte for byte except `collector`, `collector_version` | conf | CI | now |
+| J02 | Start line first, end line last, end line counts match the run | Yes | conf | CI | now |
+| J03 | First read fails, later reads succeed | No `net` rows until the first success | conf | CI | now |
+| J04 | 2⁶⁴−1 counter | Printed exactly | conf | CI | now |
+| J05 | Names needing escapes | Same escaping in both | conf | CI | now |
+| J06 | `t` formatting at a second boundary and with 9 significant decimals | `<s>.<9 digits>`, identical | conf | CI | now |
+| J07 | Output read by compute-sweep's `counter_rates` | Reads unchanged (checked by a small stdlib Python test in CI) | conf | CI | now |
+| J08 | SIGTERM during a real run | Ring drained, end line written, file valid | both | CI | now |
+
+## M. /metrics
+
+| ID | Case | Expected | Where | Runs on | When |
+|---|---|---|---|---|---|
+| M01 | NIC series names and labels | Unchanged from the original agent | conf | CI | now |
+| M02 | `ml_sampler_*` series | Present with the same values in both | conf | CI | now |
+| M03 | Scrape before the first sample | No NIC series | both | CI | now |
+| M04 | Every scenario | Parsed `ml_*` series equal between Go, Rust and golden | conf | CI | now |
+
+## K. Configuration
+
+| ID | Case | Expected | Where | Runs on | When |
+|---|---|---|---|---|---|
+| K01 | `rate_hz` 0, −1, 10001, `.nan` | Startup error, non-zero exit | conf | CI | now |
+| K02 | `buffer_seconds` 0 or negative | Startup error | conf | CI | now |
+| K03 | Missing config file | Startup error | conf | CI | now |
+| K04 | Empty file; only `sampler:` set | Defaults fill the rest | conf | CI | now |
+| K05 | Unknown keys | Ignored by both | conf | CI | now |
+| K06 | `-rate-hz` flag overrides the file | Flag wins | conf | CI | now |
+| K07 | Quoted number (`rate_hz: "100"`) | Today Go (viper, weakly typed) accepts and Rust rejects; documented gap until O11 replaces viper | conf (expected divergence) | CI | O11 |
+
+## G. GPU via NVML (Rust)
+
+NVML is behind a trait so it can be tested without a GPU. The Go fork has no
+NVML yet, so these are Rust-only for now.
+
+| ID | Case | Expected | Where | Runs on | When |
+|---|---|---|---|---|---|
+| G01 | `libnvidia-ml.so` absent | Start line lists `gpu` under `missing` with the reason; NIC sampling unaffected | rust | CI | now |
+| G02 | Mock NVML with 2 GPUs | `gpu` rows with `power_w`, `sm_pct`, `mem_used_mib`, clocks, throttle mask | rust | CI | later |
+| G03 | One field errors (NOT_SUPPORTED on a consumer card) | That field `null`, others present | rust | CI | later |
+| G04 | Real RTX 2060 | Values match `nvidia-smi` within its update period | rust | homelab | later |
+| G05 | H100 SXM, 18 NVLink links | All 18 present (O6) | rust | H100 | later |
+
+## I. InfiniBand sysfs
+
+The Go agent has an InfiniBand collector (build tag `infiniband`). The Rust IB
+path follows once the NIC path is at parity.
+
+| ID | Case | Expected | Where | Runs on | When |
+|---|---|---|---|---|---|
+| I01 | `port_rcv_data` / `port_xmit_data` in 4-byte units | Reported ×4 | go (exists), conf | CI | now (Go), later (Rust) |
+| I02 | Counter > 2⁶² so ×4 overflows `u64` | Original wraps silently; fixed to use float math for `/metrics` and exact big integers in JSONL | go | CI | O4 |
+| I03 | Some of the 9 counter files missing (older OFED, `port_rcv_packets` absent) | Present ones reported, missing skipped | go | CI | now |
+| I04 | Counter file unreadable (permission denied) | Skipped, no crash | go | CI | now |
+| I05 | Non-numeric or empty counter file | Skipped | go | CI | now |
+| I06 | Device or port removed mid-run | Its series stop, no crash; after O4 the cached paths are dropped on the first failed read | go | CI | O4 |
+| I07 | Port added mid-run (hotplug) | Found on the next rescan (O4 rescans on error and periodically) | go | CI | O4 |
+| I08 | Real ConnectX on the H100 pair | Bytes match `perfquery` | go, rust | H100 | later |
+
+## B. Benchmarks (CI, relative only)
+
+Each runs on the recorded fixtures, in Go (`go test -bench -benchmem`) and in
+Rust (criterion plus an allocation counter), and is compared against the PR's
+base branch on the same runner.
+
+| ID | What is timed | Reported |
+|---|---|---|
+| B01 | Read `/proc/net/dev` (open/read/close or pread) | ns/op, allocs/op |
+| B02 | Parse a 4-interface and a 1000-interface file | ns/op, allocs/op |
+| B03 | Transport detection for all interfaces | ns/op, allocs/op |
+| B04 | Ring push | ns/op, allocs/op |
+| B05 | One full sample tick (read + parse + transport + push) | ns/op, allocs/op |
+| B06 | JSONL encode of one sample | ns/op, allocs/op |
+| B07 | InfiniBand collect over a fake sysfs (Go) | ns/op, allocs/op |
+| B08 | Original gopsutil path, for reference | ns/op, allocs/op |
+
+Merge gate: every test and conformance scenario passes; no benchmark is
+slower than its base by more than 10 % with p < 0.05 (benchstat for Go,
+criterion's confidence intervals for Rust); allocs/op never goes up. The
+table goes on the workflow run's Summary page. CI timings are relative: the
+same code on the same runner, base against head. Absolute numbers for the
+paper come from the hardware runs.
+
+## Hardware runs (homelab and H100)
+
+These follow the spec's benchmark protocol and are not run in CI.
+
+| ID | Metric | Pass bar (spec) | Hosts |
+|---|---|---|---|
+| H01 | Highest sustained rate (< 0.1 % missed deadlines) | Rust ≥ 1 kHz on NICs | RTX 2060, Arc A750, Jetson Orin, arm64 control, then H100 |
+| H02 | Sampling jitter p50/p99 | p99 < 10 % of the interval | same |
+| H03 | Burst fidelity vs iperf3 schedule (10/50/200 ms bursts every 0.5/5/30 s) | Within one sample interval | same |
+| H04 | Counter accuracy vs iperf3 bytes | Within 1 % | same |
+| H05 | Collector cost at 10/100/1000 Hz: CPU %, RSS, allocs/s | Rust < 2 % CPU at 1 kHz | same |
+| H06 | Cost to a fixed training run (step time) | < 0.5 % slower | RTX 2060, H100 |
+| H07 | Binary size, time to first sample | Reported | all |
+| H08 | Jetson nvethernet glitch seen live | Rejected by analysis (and by O9 once it lands) | Jetson Orin |
+
+Each hardware result records the exact build (Go version and flags, Rust
+profile and target), and only release builds are timed.
+
+## Running it
+
+```
+go test -race ./...                       # Go unit tests
+go test -tags infiniband ./...            # plus the InfiniBand collector
+(cd rust && cargo test)                   # Rust unit tests
+python3 conformance/run.py                # both binaries over every scenario
+go test -run '^$' -bench . -benchmem ./...
+(cd rust && cargo bench)
+```

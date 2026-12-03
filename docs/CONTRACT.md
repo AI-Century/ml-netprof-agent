@@ -1,0 +1,149 @@
+# Collector contract
+
+Added in the AI-Century fork. This is the behaviour the Go agent and the Rust
+collector must share, written down so that both can be tested against it and
+against each other. [TESTING.md](TESTING.md) lists the tests that check each
+rule; the IDs in brackets point to them.
+
+Where the original agent's behaviour was undefined or wrong, the rule below
+says what we do instead and why.
+
+## 1. Reading /proc/net/dev
+
+The NIC path reads `<proc-root>/net/dev` (default `/proc/net/dev`). Every
+reader, Go or Rust, baseline or optimized, applies these rules.
+
+1. The first two lines are the header and are skipped, whatever they contain. [P01]
+2. A line is only parsed if it ends in `\n`. An unterminated last line is a
+   truncated read and is rejected, because a cut-off number still parses as a
+   valid, smaller number. [P07]
+3. The interface name is everything before the **last** `:` on the line, with
+   whitespace trimmed. A line with no `:` is rejected. [P03]
+4. The name must be 1 to 15 bytes (the kernel's IFNAMSIZ is 16 including the
+   NUL). Longer or empty names are rejected. [P04]
+5. After the `:`, fields are split on runs of whitespace, where whitespace
+   means exactly the bytes space, `\t`, `\r`, `\v` and `\f`. There must be at
+   least 16 fields; fields after the 16th are ignored so a kernel that adds
+   columns still parses. [P05, P06]
+6. Each of the first 16 fields must be a plain decimal `u64`: digits only, no
+   sign, no `_`, no hex, leading zeros allowed, at most 18446744073709551615.
+   Anything else rejects the line. [P08, P09]
+7. We keep receive bytes and packets (fields 1 and 2) and transmit bytes and
+   packets (fields 9 and 10).
+8. `lo` and `lo0` are dropped. If `include_interfaces` is not empty, only names
+   starting with one of its prefixes are kept. [P10, P11]
+9. If a name appears twice in one read, the first line wins and the second is
+   rejected. [P12]
+10. A rejected line drops only that interface from this sample. It is counted in
+    `malformed_lines` (JSONL end line, `ml_net_malformed_lines_total`). The other
+    interfaces in the same read are kept. [P13]
+11. If the file cannot be opened or read at all, the whole read fails: no
+    sample is stored and `read_errors` goes up by one. [P14]
+12. Interfaces keep the order the file lists them in. [P15]
+
+The original agent used gopsutil, which indexes `fields[12]` without checking
+the length and so **panics** on a line with fewer than 13 fields, and fails
+the whole read on any bad field. Rules 2, 5, 6 and 10 replace that.
+
+## 2. Interface metadata from /sys
+
+Read under `<sys-root>` (default `/sys`).
+
+- **Transport** of interface `X`: `infiniband` if
+  `<sys-root>/class/net/X/device/infiniband` exists (following symlinks; any
+  error counts as absent); otherwise by name prefix: `ib` → `infiniband`,
+  `efa` → `efa`, `eth` or `en` → `ethernet`, anything else → `unknown`.
+  [S01–S05]
+- **Link speed** of `X`: `<sys-root>/class/net/X/speed`, whitespace trimmed,
+  parsed as a signed decimal integer in Mbit/s. Only values > 0 are recorded.
+  `-1` (link down), an empty file, garbage, a read error (some drivers return
+  `EINVAL`) or a missing file all mean "unknown" and the interface is left out
+  of `link_mbps`. [S06–S10]
+
+Both are read for the interfaces present at start and written to the JSONL
+start line. Transport is also a label on `/metrics`.
+
+## 3. Sampling and time
+
+- One sampler per process reads at `rate_hz` on absolute deadlines
+  `start + k × period`, where `period = floor(1e9 / rate_hz)` ns. The deadline
+  is computed from `k`, never by adding periods, so it does not drift. [T01, T08]
+- A sample's timestamp is the monotonic time when its read started (`mono_ns`,
+  CLOCK_MONOTONIC on Linux).
+- If the sampler wakes `late` ns after its deadline and `late ≥ period`, the
+  `floor(late / period)` slots it slept through are added to
+  `missed_deadlines` and it skips ahead to the slot that contains now. It never
+  reads twice in a row to catch up. [T02–T04]
+- If two consecutive stored samples are more than `degraded_gap` apart
+  (default 150 ms), `degraded_gaps` goes up by one. Exactly equal is not
+  degraded. [T05]
+- A failed read stores nothing and does not move the schedule. [T06]
+- Wall time is read once, at the same moment as the monotonic origin. A
+  sample's wall time is `wall_origin + (mono_ns − mono_origin)`, so a clock
+  step (NTP, manual `date`) after start does not move later timestamps. [T07]
+- `rate_hz` must be in (0, 10000] and `buffer_seconds` must be > 0; anything
+  else, NaN included, is a startup error. [K01–K03]
+
+## 4. Ring buffer
+
+- Capacity is `round(rate_hz × buffer_seconds)`, at least 2, allocated at start
+  together with room for (interfaces at start + 4) interfaces per sample.
+- Samples are numbered from 1 with no gaps. When full, the oldest is
+  overwritten. A reader that asks for samples after one that was overwritten
+  is told how many it lost. [R01–R03]
+- Pushing a sample does not allocate while the interface count fits. [R04]
+
+## 5. JSONL output
+
+The file uses the row format of compute-sweep's tracer (version 1), so
+`compute-sweep fingerprint` and `dataset` read it unchanged. One JSON object
+per line, keys in exactly this order, no spaces:
+
+```
+{"t":1764700000.010000000,"src":"meta","event":"start","tracer_version":1,"collector":"go","collector_version":"0.1.0","sources":["net"],"missing":{},"ifaces":["eth0"],"link_mbps":{"eth0":1000},"transport":{"eth0":"ethernet"},"net_hz":100,"clock":"monotonic","mono_origin_ns":1000000000}
+{"t":1764700000.010000000,"mono_ns":1010000000,"src":"net","dev":"eth0","rx_bytes":16977348,"tx_bytes":313947,"rx_packets":1668,"tx_packets":1260}
+{"t":1764700000.050000000,"src":"meta","event":"lost","samples":3}
+{"t":1764700000.090000000,"src":"meta","event":"end","samples":9,"missed_deadlines":0,"read_errors":0,"malformed_lines":0,"degraded_gaps":0,"lost_samples":3}
+```
+
+- `t` is wall-clock seconds, printed from integer nanoseconds as
+  `<seconds>.<9 digits>`. No float formatting is involved, so Go and Rust
+  print the same bytes. [J06]
+- Counters are the raw cumulative values the kernel reported, printed as
+  exact integers up to 2⁶⁴−1. Wraparounds, resets and driver glitches are
+  passed through untouched; `compute-sweep fingerprint` already drops resets
+  and corrects 2³² glitches using `link_mbps` from the start line. [C01–C06, J04]
+- `net_hz` is printed as the shortest decimal that round-trips, with no
+  exponent (`100`, `0.5`, `333.3`).
+- Interface names are printed byte by byte: printable ASCII except `"` and `\`
+  as is, `"` and `\` with a backslash, every other byte as `\u00XX`. [J05]
+- The start line is first and the end line is last. No `net` row is written
+  before the first stored sample, and a failed read writes nothing. [J02, J03]
+- `collector` and `collector_version` are the only fields allowed to differ
+  between implementations.
+- If the writer falls behind and samples are overwritten before it reads
+  them, it writes a `lost` line (with the `t` of the next sample it does have)
+  instead of skipping silently, and the total goes in `lost_samples`. [J08]
+
+## 6. /metrics
+
+- Existing names and labels stay as they are:
+  `ml_net_interface_bytes_total` and `ml_net_interface_packets_total` with
+  labels `interface`, `transport`, `direction` (`rx`/`tx`), and the
+  `ml_sampler_*` series from O1. [M01, M02]
+- New series may be added (for example `ml_net_malformed_lines_total`);
+  existing ones are not renamed.
+- NIC series are served from the newest sample in the ring. Before the first
+  sample there are none. [M03]
+- Go and Rust must expose the same `ml_*` series with the same labels and
+  values; formatting may differ. [M04]
+
+## 7. Replay mode (for tests)
+
+Both binaries accept `-replay DIR -jsonl OUT [-metrics-out OUT]`. `DIR` holds a
+`scenario.json` and a `steps/` directory; each step is a root with
+`proc/net/dev` and optionally `sys/class/net/...`. The binary runs its real
+sampler, parser and writer, but on a fake clock (deadlines are met exactly
+unless `scenario.json` says a wakeup was late) and a fixed wall origin, so the
+output is the same on every run and every machine. See
+[`conformance/README.md`](../conformance/README.md).
