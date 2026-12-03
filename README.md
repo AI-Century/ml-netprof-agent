@@ -42,5 +42,12 @@ builds the no-cgo binaries for both.
 - `-replay DIR` runs the whole pipeline over a recorded scenario on a fake clock; the conformance suite
   uses it to hold this agent and the Rust collector to the same output, byte for byte.
 
+## Rust collector (AI-Century fork)
+
+[rust/](rust/) holds `netprof`, a Rust port of this agent's NIC path: the same sampler, ring, parser,
+JSONL and `/metrics`, with the same flags. It passes the same conformance scenarios as the Go agent and
+builds as a static binary for linux/amd64 and linux/arm64. GPU (NVML), DCGM and InfiniBand are not
+ported yet; [rust/README.md](rust/README.md) lists what is and is not there.
+
 The behaviour both collectors share is in [docs/CONTRACT.md](docs/CONTRACT.md), the test plan in
 [docs/TESTING.md](docs/TESTING.md), and the shared scenarios in [conformance/](conformance/).

@@ -1,5 +1,7 @@
-# Added in the AI-Century fork: hardware-free tests, the Go/Rust conformance
-# suite and no-cgo builds on every pull request. The nvlink (DCGM, cgo) build
+# Added in the AI-Century fork: hardware-free tests for the Go agent and the
+# Rust collector (rust/), the Go/Rust conformance suite run against a no-cgo
+# Go build and a static musl Rust build on amd64 and arm64, and no-cgo Go
+# builds on every pull request. The nvlink (DCGM, cgo) build
 # is not run here because it needs DCGM headers. Test names and results are
 # written to each run's Summary page.
 name: ci
@@ -54,20 +56,77 @@ jobs:
         include:
           - arch: amd64
             runner: ubuntu-latest
+            musl: x86_64-unknown-linux-musl
           - arch: arm64
             runner: ubuntu-24.04-arm
+            musl: aarch64-unknown-linux-musl
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+      - name: Rust toolchain
+        run: |
+          if ! command -v rustup >/dev/null; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+          rustup target add ${{ matrix.musl }}
       - name: scenarios match their generator and reference model
         run: python3 conformance/gen.py --check
-      - name: build
-        run: CGO_ENABLED=0 go build -o bin/agent ./cmd/agent
-      - name: run scenarios
-        run: python3 conformance/run.py --bin go=bin/agent
+      - name: build Go (CGO_ENABLED=0) and Rust (static musl)
+        run: |
+          CGO_ENABLED=0 go build -o bin/agent ./cmd/agent
+          cargo build --locked --release --manifest-path rust/Cargo.toml --target ${{ matrix.musl }}
+          cp rust/target/${{ matrix.musl }}/release/netprof bin/netprof
+          file bin/agent bin/netprof
+          file bin/netprof | grep -q 'static' || { echo "netprof is not statically linked"; exit 1; }
+      - name: run scenarios (Go and Rust)
+        run: python3 conformance/run.py --bin go=bin/agent --bin rust=bin/netprof
+
+  rust:
+    name: rust test (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+            musl: x86_64-unknown-linux-musl
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            musl: aarch64-unknown-linux-musl
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v7
+      - name: Rust toolchain
+        run: |
+          if ! command -v rustup >/dev/null; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+          rustup target add ${{ matrix.musl }}
+      - name: rustfmt
+        run: cargo fmt --check
+      - name: clippy
+        run: cargo clippy --locked --release --all-targets -- -D warnings
+      - name: test
+        run: |
+          set +e
+          cargo test --locked --release -- --show-output > ../cargo-test.txt 2>&1
+          rc=$?
+          set -e
+          python3 ../scripts/ci/cargotest_summary.py ../cargo-test.txt "cargo test (${{ matrix.arch }})" $rc
 
   build:
     name: build linux/${{ matrix.goarch }} ${{ matrix.tags || 'ethernet' }}
