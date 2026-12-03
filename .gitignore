@@ -7,3 +7,7 @@ configs/*.prod.yaml
 # Python bytecode from the conformance scripts
 __pycache__/
 rust/target/
+.bench-upstream/
+.bench-base/
+bench-out/
+bench/homelab/results/

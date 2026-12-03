@@ -1,0 +1,45 @@
+# Added in the AI-Century fork: microbenchmarks B01-B07 for the Go fork, the
+# Rust collector and the original agent on the shared fixtures, with this
+# PR compared against its base on the same runner. The tables go on the
+# run's Summary page. Runner timings are a regression check only and are
+# not citable; the paper's numbers come from the homelab benchmark (P4,
+# bench/homelab/README.md).
+name: bench
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    name: bench (amd64, PR vs base)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Rust toolchain
+        run: |
+          if ! command -v rustup >/dev/null; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - name: check out the PR's base
+        run: git worktree add --detach .bench-base "${{ github.event.pull_request.base.sha }}"
+      - name: benchmarks (base and PR interleaved, plus the original agent)
+        run: bench/micro.sh --out bench-out --count 8 --benchtime 300ms --base .bench-base --gate
+      - name: keep the raw results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: bench-out
+          path: bench-out/
+          if-no-files-found: ignore
